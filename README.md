@@ -4,6 +4,10 @@
 
 A Windows desktop tool for **Path of Exile 1** that watches an item while you craft it and stops you when the mod you want appears.
 
+![Main window: choosing crafting method](docs/ScreenShotMainGUi.png)
+![Main window: choosing a mod, tier and targets](docs/ScreenShotMainGuiNormalSpam.png)
+
+
 In Path of Exile you roll random modifiers onto an item by clicking currency on it. It is easy to click once too often and overwrite the mod you were waiting for. This tool reads the item after every click and **blocks the next click** as soon as the target mod is on it.
 
 It never clicks or sends anything to the game server by itself. You click the currency yourself, one click per server action. The tool only reads the item text and can hold back your next click.
