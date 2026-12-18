@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# PyInstaller output
+build/
+dist/
+*.spec
+*.exe
+
+# Generated game data: run `python build_db.py` to create it
+poe_mods_db.json
+raw/
+
+# Editors / OS
+.vscode/
+.idea/
+Thumbs.db
