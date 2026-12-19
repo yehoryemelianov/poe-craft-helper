@@ -44,7 +44,7 @@ Every roll is written with the full item text and the matching decision to `%APP
 - `pytest` unit tests for the parser and the matching logic, run by GitHub Actions
 - PyInstaller for a single-file `.exe`
 
-## Run from source
+## Download (Run from source)
 
 Windows only (it uses WinAPI and `winsound`).
 
