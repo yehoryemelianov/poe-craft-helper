@@ -25,7 +25,8 @@ You can add several targets and ask for any of them or all of them. F6 can be ch
 F11 or F12. Targets are not saved when you close the program.
 
 There is also a map mode: ban the mods you can't run and set minimums such as item quantity.
-I have not confirmed it on real maps yet, so check the result yourself.
+Minimums work on real T16 maps. I have not confirmed banned mods or T16.5 / T17 maps in game yet,
+so check those yourself.
 
 ![Item crafting: a Coral Ring with a target of T2 life or better](docs/item-crafting.png)
 
@@ -38,7 +39,8 @@ It never clicks for you, and it does not read or change the game's memory or fil
 - It sends Ctrl+Alt+C when you start tracking and after each click. If the item has not changed yet,
   it repeats the keys for about 2 seconds (3 in the "Reliable" speed setting).
 - It clears your clipboard and puts the item text there.
-- It installs global mouse and keyboard hooks. From the keyboard it reacts only to the tracking key and F9.
+- It installs global mouse and keyboard hooks. From the keyboard it reacts only to the tracking key and F9,
+  and checks whether you are holding Ctrl, Alt or Shift.
 - It blocks the left button while it checks an item and after a hit. By default this applies only to
   the Path of Exile window.
 

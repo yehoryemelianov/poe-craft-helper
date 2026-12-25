@@ -35,6 +35,7 @@ hk_btn hk_press hk_denied hk_failed
 settings set_icons set_hint set_reset set_empty
 ig_currency ig_craft ig_weapon ig_armour ig_jewel ig_map
 set_show set_custom set_img_bad set_img_big set_img_save ig_map_other
+unchanged unchanged_rare unchanged_normal scoured
 """
 KEYS = set(_KEYS.split())
 
@@ -47,6 +48,7 @@ LIMITS = {"back": 12, "fast": 14, "safe": 14, "map_add": 14, "open_log": 16, "re
           "ig_currency": 44, "ig_craft": 44, "ig_weapon": 44, "ig_armour": 44, "ig_jewel": 44, "ig_map": 44,
           "set_show": 44, "set_custom": 30, "set_img_bad": 110, "set_img_big": 110, "set_img_save": 110,
           "ig_map_other": 44,
+          "unchanged": 110, "unchanged_rare": 110, "unchanged_normal": 110, "scoured": 110,
           # подписи левой панели
           "category": 44, "item_type": 44, "attr": 44, "enchant": 44, "base": 44, "ilvl": 44,
           "influence": 44, "condition": 44, "currency": 44, "speed": 44}
@@ -153,6 +155,40 @@ def test_picture_limits_in_text_match_the_code(code):
     assert (int(megabytes[0]) * 1024 ** 2, megabytes[1]) == (poe_custom_icon.MAX_BYTES, "")
     # по-китайски 50 мегапикселей пишут и как 5000万: 5000 раз по 10 000
     assert {int(n) * (10 ** 4 if wan else 10 ** 6) for n, wan in pixels} == {poe_custom_icon.MAX_PIXELS}
+
+
+CLICK_TEXTS = {  # согласованные тексты 1.1.1
+    "en": {"unchanged": "Item did not change: the currency had no effect. You can click again.",
+           "unchanged_rare": "Item did not change: it already has mods. Use Scouring first (Alt + click), "
+                             "then Alchemy.",
+           "unchanged_normal": "Item did not change: it has no mods. Use Alchemy (release Alt).",
+           "scoured": "Item has no mods. Now use Alchemy (release Alt)."},
+    "ru": {"unchanged": "Предмет не изменился: валюта не сработала. Можно кликать дальше.",
+           "unchanged_rare": "Предмет не изменился: на нём уже есть моды. Сначала Scouring (Alt + клик), "
+                             "потом Alchemy.",
+           "unchanged_normal": "Предмет не изменился: на нём нет модов. Нужна Alchemy (отпустите Alt).",
+           "scoured": "Предмет без модов. Теперь Alchemy (отпустите Alt)."},
+    "uk": {"unchanged": "Предмет не змінився: валюта не спрацювала. Можна клікати далі.",
+           "unchanged_rare": "Предмет не змінився: на ньому вже є моди. Спершу Scouring (Alt + клік), "
+                             "потім Alchemy.",
+           "unchanged_normal": "Предмет не змінився: на ньому немає модів. Потрібна Alchemy (відпустіть Alt).",
+           "scoured": "Предмет без модів. Тепер Alchemy (відпустіть Alt)."}}
+
+
+@pytest.mark.parametrize("code", CLICK_TEXTS)
+def test_click_result_texts_match_the_plan(code):
+    data = read(code)
+    assert {k: data.get(k) for k in CLICK_TEXTS[code]} == CLICK_TEXTS[code]
+
+
+@pytest.mark.parametrize("code", LANGS)
+def test_click_result_texts_keep_orb_names_and_have_no_placeholders(code):
+    data = read(code)
+    for key, english in CLICK_TEXTS["en"].items():
+        assert fields(data[key]) == [], key
+        for term in ("Alchemy", "Scouring", "Alt"):
+            assert (term in data[key]) == (term in english), (key, term)
+    assert len({data[k] for k in CLICK_TEXTS["en"]}) == 4
 
 
 KEY_FIELDS = {"start_btn": ["key"], "stop_btn": ["key"], "hint_bottom": ["key"], "map_hint_bottom": ["key"],

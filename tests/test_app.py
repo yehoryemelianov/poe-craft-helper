@@ -519,6 +519,7 @@ def test_status_shows_localized_milliseconds(session_app, root, pch, fakes, monk
         a.choose("normal")
     monkeypatch.setattr(a, "lang", code)
     monkeypatch.setattr(a, "targets", [])
+    monkeypatch.setattr(a, "active", True)  # проверка бывает только при включённом слежении
     monkeypatch.setitem(pch.SPEEDS, "fast", {"first": 0, "gap": 0, "poll": 0.001, "retry": 0, "max": 0.1})
     a.cfg = {**a.cfg, "kind": "normal", "speed": "fast", "text": "maximum life", "mode": "any",
              "logic": "any", "sound": False, "currency": "Chaos Orb"}

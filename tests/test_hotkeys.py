@@ -630,6 +630,7 @@ def test_foreign_text_is_replaced_by_its_length(pch, text):
 @pytest.fixture
 def reader(app, pch, fakes, monkeypatch, logs):
     monkeypatch.setitem(pch.SPEEDS, "fast", {"first": 0, "gap": 0, "poll": 0.001, "retry": 0, "max": 0.1})
+    monkeypatch.setattr(app, "active", True)  # проверка бывает только при включённом слежении
     base = {**app.cfg, "speed": "fast", "text": "strength", "mode": "any", "logic": "any", "sound": False,
             "currency": "Chaos Orb", "poe_only": False, "banned": frozenset(), "custom": (), "mins": {}}
 

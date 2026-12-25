@@ -9,6 +9,8 @@ import json
 import os
 import sys
 import tempfile
+import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -57,6 +59,8 @@ class SuppressedEvent(Exception):
 
 
 class FakeListener:
+    """Слушатель мыши или клавиатуры, который ничего не слушает."""
+
     def __init__(self, on_click=None, win32_event_filter=None, **_kw):
         self.on_click, self.event_filter = on_click, win32_event_filter
         self.started = self.stopped = False
@@ -69,6 +73,38 @@ class FakeListener:
 
     def suppress_event(self):
         raise SuppressedEvent
+
+
+class FakeClock:
+    """Стоит вместо модуля time: sleep мгновенный, но сдвигает часы и выполняет назначенные события."""
+
+    def __init__(self, owner=None):
+        self.owner = owner  # если задан, часы двигает только этот поток, остальные ждут по-настоящему
+        self.now = 1000.0
+        self.events = []  # (когда, что сделать)
+
+    def __getattr__(self, name):  # strftime, localtime и прочее нужны потоку лога
+        return getattr(time, name)
+
+    def time(self):
+        return self.now
+
+    monotonic = perf_counter = time
+
+    def at(self, delay, action):
+        self.events.append((self.now + delay, action))
+
+    def sleep(self, seconds):
+        if self.owner not in (None, threading.current_thread()):
+            time.sleep(min(seconds, 0.005))
+            return
+        end = self.now + max(seconds, 0)
+        while due := [e for e in self.events if e[0] <= end]:
+            event = min(due, key=lambda e: e[0])
+            self.events.remove(event)
+            self.now = max(self.now, event[0])
+            event[1]()
+        self.now = end
 
 
 class FakeSystem:
@@ -90,11 +126,32 @@ class FakeSystem:
         self.picture = ""        # что «выберет» человек в диалоге файла; "" - отмена
         self.dialogs = []        # с какими параметрами открывали диалог файла
         self.on_dialog = None    # что происходит, пока диалог открыт
+        self.copy_ok = True      # что вернёт copy_item: False - Ctrl или Alt пропали во время копирования
+        self.on_copy = None      # что происходит во время копирования, получает gap
+        self.mods = (False, False)  # Alt и Shift, которые «держит» человек
+        self.finishes = 0
+        self.on_finish = None
         self.violations = []     # попытки настоящего ввода, даже если программа проглотила исключение
 
-    def copy_item(self, *_a, **_kw):
+    def copy_item(self, gap=0.03):
         self.copies += 1
+        if self.on_copy:
+            self.on_copy(gap)
         self.clipboard = self.item_text
+        return self.copy_ok
+
+    def modifiers_held(self):
+        return self.mods
+
+    def start_modifier_watch(self):
+        listener = FakeListener()
+        listener.start()
+        return listener
+
+    def finish_copying(self, timeout=0.5):
+        self.finishes += 1
+        if self.on_finish:
+            self.on_finish()
 
     def set_clipboard(self, text):
         self.clipboard = text
@@ -155,6 +212,7 @@ def fakes():
 
     import keyboard
     import pyperclip
+    from pynput import keyboard as pynput_keyboard
     from pynput import mouse
 
     import poe_core
@@ -170,6 +228,8 @@ def fakes():
         mp.setattr(keyboard, name, fake.forbid(name))
     mp.setattr(mouse, "Listener", FakeListener)
     mp.setattr(mouse, "Controller", fake.forbid("mouse.Controller"))
+    for name in ("Listener", "Controller"):
+        mp.setattr(pynput_keyboard, name, fake.forbid(f"pynput.keyboard.{name}"))
     mp.setattr(winsound, "MessageBeep", fake.beep)
     mp.setattr(messagebox, "askyesno", fake.ask)
     mp.setattr(filedialog, "askopenfilename", fake.pick_file)
@@ -180,10 +240,14 @@ def fakes():
     mp.setattr(pyperclip, "copy", fake.set_clipboard)
     mp.setattr(pyperclip, "paste", lambda: fake.clipboard)
     mp.setattr(os, "startfile", fake.forbid("startfile"), raising=False)
-    mp.setattr(poe_core, "_key", fake.forbid("_key"))
-    mp.setattr(poe_core, "copy_item", fake.copy_item)
-    import poe_craft_helper
-    mp.setattr(poe_craft_helper, "copy_item", fake.copy_item)
+    replaced = ("copy_item", "start_modifier_watch", "modifiers_held", "finish_copying")
+    fake.real = {name: getattr(poe_core, name) for name in (*replaced, "_key", "_is_down")}  # для test_modifiers
+    for name in ("_key", "_is_down"):
+        mp.setattr(poe_core, name, fake.forbid(name))
+    import poe_craft_helper  # сначала импорт: иначе он забрал бы подмены вместо проверки имён контракта
+    for name in replaced:
+        for module in (poe_core, poe_craft_helper):
+            mp.setattr(module, name, getattr(fake, name))
     yield fake
     mp.undo()
 
@@ -286,6 +350,7 @@ def clean_app(a, root, fakes, kind):
     a.spam_kind = None  # пока экран «закрыт», смена переменных не перерисовывает списки
     a.locked = a.busy = a.swallowed = False
     a.last_text, a.last_pos, a.rolls = "", None, 0
+    a.unresolved, a.click_mods = False, (False, False)
     a.targets, a.target_rules = [], []
     a.speed_key, a.logic_key = "fast", "any"
     a.map_banned, a.map_custom = [], []

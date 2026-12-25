@@ -10,7 +10,7 @@ import threading
 import time
 import unicodedata
 
-VERSION = "1.1.0"
+VERSION = "1.1.1"
 
 MODE_ONLY = "only"   # только выбранные моды, чужих на предмете быть не должно
 MODE_ANY = "any"     # прочие моды не важны
@@ -292,6 +292,12 @@ def parse_mods(text, unknown=None):
     return mods
 
 
+def rarity_of(text: str) -> str:
+    """Редкость из строки «Rarity: ...» ("Normal", "Magic", "Rare", ...); "" - строки нет."""
+    m = re.search(r"^[ \t]*Rarity:[ \t]*(\S.*?)[ \t\r]*$", text or "", re.MULTILINE)
+    return m.group(1) if m else ""
+
+
 def check(text, wanted, mode, targets=None, trace=None, logic="any"):
     """Проверка предмета. Возвращает (ok, код, данные): ok True/False/None (None - не прочитали).
 
@@ -433,19 +439,118 @@ def poe_is_foreground():
 _user32 = ctypes.windll.user32 if os.name == "nt" else None
 KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE = 0x0002, 0x0008
 SC_CTRL, SC_ALT, SC_C = 0x1D, 0x38, 0x2E  # аппаратные коды: не зависят от раскладки
+OWN_KEYS = 0x504F45  # метка наших нажатий: по ней хук отличает их от нажатий человека
+VK_SHIFT = 0x10
+VK_CTRL, VK_ALT = (0xA2, 0xA3), (0xA4, 0xA5)  # левый, правый; сами нажимаем только левые
+KEY_DOWN_MSGS, KEY_UP_MSGS = (0x0100, 0x0104), (0x0101, 0x0105)  # WM_(SYS)KEYDOWN, WM_(SYS)KEYUP
+
+_copy_lock = threading.Lock()  # копирование только одно; при выходе замок остаётся занятым
+_human_keys = {}  # Ctrl и Alt, тронутые человеком за время копирования: код -> зажата ли
+_c_phase = {"on": False, "broken": False}  # зажата ли наша C и прерывалось ли за это время Ctrl+Alt
 
 
-def _key(scan, up=False):
-    _user32.keybd_event(0, scan, KEYEVENTF_SCANCODE | (KEYEVENTF_KEYUP if up else 0), 0)
+def _key(scan: int, up: bool = False) -> None:
+    _user32.keybd_event(0, scan, KEYEVENTF_SCANCODE | (KEYEVENTF_KEYUP if up else 0), OWN_KEYS)
 
 
-def copy_item(gap=0.03):
+def _is_down(vk: int) -> bool:
+    return bool(_user32.GetAsyncKeyState(vk) & 0x8000)
+
+
+def _on_key_event(msg: int, data) -> bool:
+    """Фильтр хука: запоминает Ctrl и Alt, нажатые не нами. Остальные клавиши не смотрит.
+    False - pynput не разбирает событие дальше; до игры оно доходит как обычно."""
+    if data.vkCode in VK_CTRL + VK_ALT and (data.dwExtraInfo or 0) != OWN_KEYS:
+        if msg in KEY_DOWN_MSGS:
+            _human_keys[data.vkCode] = True
+        elif msg in KEY_UP_MSGS:
+            _human_keys[data.vkCode] = False
+            # сочетание цело, только если зажата вторая такая же клавиша (левая или правая)
+            left, right = VK_CTRL if data.vkCode in VK_CTRL else VK_ALT
+            if _c_phase["on"] and not _is_down(right if data.vkCode == left else left):
+                _c_phase["broken"] = True
+    return False
+
+
+def start_modifier_watch():
+    """Запускает слушатель Ctrl и Alt. None - не вышло: копирование работает и без него."""
+    try:
+        from pynput import keyboard
+        watch = keyboard.Listener(win32_event_filter=_on_key_event)
+        watch.start()
+        return watch
+    except Exception as e:  # noqa: BLE001 - без слушателя копирование тоже работает
+        log(f"слежение за Ctrl и Alt не запущено: {type(e).__name__}")
+        return None
+
+
+def modifiers_held() -> tuple[bool, bool]:
+    """(Alt, Shift): зажаты ли сейчас, левые или правые."""
+    return any(_is_down(vk) for vk in VK_ALT), _is_down(VK_SHIFT)
+
+
+def _combo_held():
+    return all(any(_is_down(vk) for vk in pair) for pair in (VK_CTRL, VK_ALT))
+
+
+def _release(scan, vk, by_human, gap):
+    """Отпускает нажатую нами клавишу, если её за это время не зажал человек."""
+    if by_human(vk):
+        return
+    _key(scan, up=True)
+    time.sleep(gap)
+    if by_human(vk) and not _is_down(vk):  # человек нажал ровно в момент нашего отпускания
+        _key(scan)
+        time.sleep(gap)
+        if not by_human(vk):  # и уже отпустил: иначе клавиша залипла бы
+            _key(scan, up=True)
+
+
+def copy_item(gap: float = 0.03) -> bool:
     """Ctrl+Alt+C: локальное копирование предмета в буфер (серверного действия нет).
-    gap - пауза между нажатиями: меньше = быстрее, больше = надёжнее."""
-    for sc in (SC_CTRL, SC_ALT, SC_C):
-        _key(sc)
-        time.sleep(gap)
-    time.sleep(gap * 1.6)
-    for sc in (SC_C, SC_ALT, SC_CTRL):
-        _key(sc, up=True)
-        time.sleep(gap)
+    gap - пауза между нажатиями: меньше = быстрее, больше = надёжнее.
+    Клавиши, которые держит человек, не нажимаем и не отпускаем. False - Ctrl или Alt пропали
+    во время копирования: в буфере может быть текст без заголовков модов, ему верить нельзя."""
+    with _copy_lock:
+        _human_keys.clear()
+        before = {vk: _is_down(vk) for vk in VK_CTRL + VK_ALT}  # наших нажатий ещё нет
+
+        def by_human(vk):
+            return _human_keys.get(vk, before[vk])
+
+        pressed, c_pressed, held = [], False, False
+        try:
+            for scan, pair in ((SC_CTRL, VK_CTRL), (SC_ALT, VK_ALT)):
+                if not any(by_human(vk) for vk in pair):
+                    pressed.append((scan, pair[0]))
+                    _key(scan)
+                    time.sleep(gap)
+            c_pressed = True
+            _c_phase.update(on=True, broken=False)
+            if not _combo_held():  # отпустили ещё до C; сверка после on=True, чтобы между ними не было щели
+                _c_phase["broken"] = True
+            _key(SC_C)
+            time.sleep(gap)
+            time.sleep(gap * 1.6)
+            held = _combo_held()
+        finally:
+            try:
+                if c_pressed:
+                    _key(SC_C, up=True)
+                    held = _combo_held() and held and not _c_phase["broken"]
+                    _c_phase["on"] = False
+                    time.sleep(gap)
+            finally:
+                _c_phase["on"] = False
+                try:
+                    if len(pressed) > 1:
+                        _release(*pressed[1], by_human, gap)
+                finally:
+                    if pressed:
+                        _release(*pressed[0], by_human, gap)
+        return held
+
+
+def finish_copying(timeout: float = 0.5) -> None:
+    """Перед выходом: ждёт конца копирования и не даёт начать новое (замок не отдаём)."""
+    _copy_lock.acquire(timeout=timeout)

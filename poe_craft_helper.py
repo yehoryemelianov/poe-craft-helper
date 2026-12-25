@@ -27,8 +27,9 @@ from PIL.Image import DecompressionBombError
 from pynput import mouse
 
 from poe_core import (IMPLICIT_TYPES, LOG_PATH, MODE_ANY, MODE_ONLY, VERSION, check, copy_item,
-                      group_label, groups_for, load_db, log, make_accepted, parse_item_context,
-                      parse_mods, poe_is_foreground, resolve_target, section_of, tier_text)
+                      finish_copying, group_label, groups_for, load_db, log, make_accepted,
+                      modifiers_held, parse_item_context, parse_mods, poe_is_foreground, rarity_of,
+                      resolve_target, section_of, start_modifier_watch, tier_text)
 from poe_hotkeys import (ALLOWED_TEXT, DEFAULT_HOTKEY, UNLOCK_HOTKEY, initial_hotkey,
                          normalize_hotkey)
 from poe_i18n import LANG_NAMES, LANGS, initial_lang, tr
@@ -57,6 +58,11 @@ SPEEDS = {
     "fast": {"first": 0.05, "gap": 0.012, "poll": 0.012, "retry": 0.03, "max": 2.0},
     "safe": {"first": 0.25, "gap": 0.03, "poll": 0.05, "retry": 0.1, "max": 3.0},
 }
+# предмет не меняется дольше LATE_AFTER: читаем реже, не чаще чем раз в LATE_RETRY (секунды)
+LATE_AFTER, LATE_RETRY = 0.6, 0.25
+# итог прошлого клика неизвестен: контрольное чтение не раньше этого времени после нового клика
+SETTLE = 0.6
+ALCH_SCOUR = "Alchemy + Scouring"  # строка из ITEM_CRAFTS и MAP_CRAFTS
 
 MODE_ICON = 78  # иконка режима на главном экране: родной размер картинок игры
 
@@ -100,6 +106,31 @@ def item_for_log(text: str) -> str:
     return text.strip() if is_item(text) else f"(не предмет, символов: {len(text)})"
 
 
+def rarity_for_log(text: str) -> str:
+    return (rarity_of(text) if is_item(text) else "") or "?"
+
+
+def crafts_from_normal(cfg: dict) -> bool:
+    """Предмет без модов - обычный шаг крафта: его очистили Scouring, дальше Alchemy."""
+    return cfg["kind"] == "map" or cfg["currency"] == ALCH_SCOUR
+
+
+def idle_status(cfg: dict, text: str) -> str:
+    """Ключ статуса, когда клик не изменил предмет."""
+    rarity = rarity_of(text)
+    if rarity == "Normal" and crafts_from_normal(cfg):
+        return "unchanged_normal"
+    if rarity in ("Magic", "Rare") and cfg["currency"] == ALCH_SCOUR:
+        return "unchanged_rare"
+    return "unchanged"
+
+
+def wait_until(moment: float) -> None:
+    """sleep может проснуться чуть раньше срока, поэтому досыпаем остаток."""
+    while (left := moment - time.time()) > 0:
+        time.sleep(left)
+
+
 def result_for_log(text: str, data: dict, trace: list[str]) -> tuple[dict, str]:
     """Данные проверки и разбор для лога: они цитируют текст, поэтому у чужого текста их не пишем."""
     return (data, "\n".join(trace)) if is_item(text) else ({}, "(скрыт)")
@@ -127,6 +158,8 @@ class App(SettingsScreen, MapMode):
         self.lang = initial_lang(st.get("lang"))
         set_ui_lang(self.lang)
         self.active = self.locked = self.busy = self.swallowed = False
+        self.busy_lock = threading.Lock()  # busy занимает либо проверка клика, либо снятие эталона
+        self.clip_error_logged = False     # ошибку буфера пишем в лог один раз за клик
         self.rolls = 0
         self.rules = None        # правила выбранного сейчас мода/тира
         self.targets = []        # цели: [{"key","label","best","rules","type"}]
@@ -155,6 +188,8 @@ class App(SettingsScreen, MapMode):
         self.icon_cache = {}            # (id, размер в пикселях) -> PhotoImage
         self.last_pos = None     # где был прошлый клик: другое место = возможно другой предмет
         self.last_text = ""
+        self.unresolved = False  # прошлый клик не изменил предмет: ответ сервера мог опоздать
+        self.click_mods = (False, False)  # Alt и Shift в момент пропущенного нажатия ЛКМ
         self.res_cache = {}   # кэш таблиц тиров по базам (для пересчёта целей)
 
         # клавиша слежения и её смена
@@ -211,6 +246,7 @@ class App(SettingsScreen, MapMode):
         log(f"=== запуск, версия {VERSION}, язык {self.lang}, база: {'OK' if self.db else 'НЕТ'}; "
             f"{len(self.db['mods']) if self.db else 0} модов ===")
         self.sync_cfg()
+        self.key_watch = start_modifier_watch()  # None: не запустился, причина уже в логе
         self.listener = mouse.Listener(on_click=self.on_click, win32_event_filter=self.mouse_filter)
         self.listener.start()
         root.protocol("WM_DELETE_WINDOW", self.close)
@@ -1087,8 +1123,11 @@ class App(SettingsScreen, MapMode):
         self.locked = False
         self.rolls = 0
         self.last_text = ""
+        self.unresolved = False
         self.style_start_button()
         self.set_status_key("st_on" if self.active else "st_off", TXT if self.active else DIM)
+        if self.busy:
+            return  # прошлый клик ещё проверяется: эталон запишет эта проверка, место клика прежнее
         self.last_pos = None
         if self.active:  # эталон снимаем ПОСЛЕ сброса состояния
             threading.Thread(target=self.take_baseline, daemon=True).start()
@@ -1107,14 +1146,23 @@ class App(SettingsScreen, MapMode):
             if self.swallowed:
                 log(f"клик заблокирован ({'мод выпал, ждём F9' if self.locked else 'идёт проверка'})")
                 self.listener.suppress_event()
+            if self.active and not ours:
+                self.click_mods = modifiers_held()
         elif msg == 0x202 and self.swallowed:  # парный WM_LBUTTONUP
             self.swallowed = False
             self.listener.suppress_event()
 
+    def take_busy(self) -> bool:
+        """Занимает busy. False - уже занят: снимать его будет тот, кто занял."""
+        with self.busy_lock:
+            if self.busy:
+                return False
+            self.busy = True
+            return True
+
     def on_click(self, x, y, button, pressed):
         if (self.active and not pressed and button == mouse.Button.left and not self.busy
-                and (not self.cfg.get("poe_only", True) or poe_is_foreground())):
-            self.busy = True
+                and (not self.cfg.get("poe_only", True) or poe_is_foreground()) and self.take_busy()):
             # курсор ушёл на другое место (возможно, другой предмет): эталон прошлого ролла
             # больше не годится, ждём ответ сервера дольше
             moved = self.last_pos is None or abs(x - self.last_pos[0]) + abs(y - self.last_pos[1]) > 25
@@ -1124,23 +1172,44 @@ class App(SettingsScreen, MapMode):
             threading.Thread(target=self.read_and_check, daemon=True).start()
 
     @staticmethod
-    def grab(gap, poll):
-        """Копирует предмет и ждёт текст в буфере. Пустая строка, если не вышло."""
-        pyperclip.copy("")
-        copy_item(gap)
+    def grab(gap, poll, on_error=lambda _e: None):
+        """Копирует предмет и ждёт текст в буфере. Пустая строка, если не вышло.
+        on_error получает ошибку занятого буфера: проверку она не прерывает."""
+        try:
+            pyperclip.copy("")
+        except pyperclip.PyperclipException as e:
+            on_error(e)
+            return ""
+        held = copy_item(gap)
+        limit = time.time() + 0.25
         for _ in range(int(0.25 / poll)):
             time.sleep(poll)
-            t = pyperclip.paste()
+            try:
+                t = pyperclip.paste()
+            except pyperclip.PyperclipException as e:
+                on_error(e)
+                if time.time() >= limit:  # pyperclip сам ждёт занятый буфер до 0,5 с: не копим ожидания
+                    return ""
+                continue
             if t:
-                return t
+                # Ctrl или Alt пропали посреди копирования: текст мог прийти без заголовков модов.
+                # Дождаться его всё равно надо, иначе он попадёт в следующее чтение
+                return t if held else ""
         return ""
+
+    def log_clip_error(self, error):
+        if not self.clip_error_logged:
+            self.clip_error_logged = True
+            log(f"буфер обмена недоступен: {type(error).__name__}")
 
     def take_baseline(self):
         """Эталон: текст предмета до первого клика (чтобы отличить ответ сервера от старого состояния)."""
-        self.busy = True
+        if not self.take_busy():
+            return  # клик успел раньше: эталон запишет его проверка
         try:
+            self.clip_error_logged = False
             p = SPEEDS[self.cfg["speed"]]
-            t = self.grab(p["gap"], p["poll"])
+            t = self.grab(p["gap"], p["poll"], self.log_clip_error)
             if t:
                 self.last_text = t
             log(f"эталон предмета: {'получен' if t else 'НЕ получен (курсор не на предмете?)'}")
@@ -1150,78 +1219,118 @@ class App(SettingsScreen, MapMode):
     def read_and_check(self):
         t0 = time.time()
         try:
+            self.clip_error_logged = False
             cfg = self.cfg
             p = SPEEDS[cfg["speed"]]
+            before = self.last_text
+            alt, shift = self.click_mods
+            log(f"клик: Alt {'зажат' if alt else 'не зажат'}, Shift {'зажат' if shift else 'не зажат'}, "
+                f"предмет до клика: {rarity_for_log(before)}")
             # Главное правило: результат клика - это ИЗМЕНИВШИЙСЯ предмет. Пока он такой же, как
             # после прошлого ролла, сервер ещё не ответил, и читать рано (иначе проверка отстаёт
             # на один ролл и нужный мод успевают перекликать).
-            first_roll = not self.last_text  # эталона нет: первый раз ждём подольше
+            first_roll = not before  # эталона нет: первый раз ждём подольше
+            may_be_late = self.unresolved and not first_roll
+            self.unresolved = True  # остаётся и при исключении: итог этого клика ещё не известен
             time.sleep(max(p["first"], 0.7) if first_roll else p["first"])
-            deadline, tries, notified = t0 + p["max"], 0, False
-            while True:
-                text = self.grab(p["gap"], p["poll"])
-                tries += 1
-                if (text and text != self.last_text) or time.time() > deadline:
-                    break
-                if not notified and time.time() - t0 > 0.6:
-                    notified = True
-                    self.root.after(0, self.set_status_key, "wait_server", WARN)
-                time.sleep(p["retry"])
-            changed = bool(text) and text != self.last_text
+            text, changed, tries = self.wait_for_change(before, t0, p)
             log(f"чтение: попыток {tries}, предмет изменился: {changed}"
-                + ("" if changed else " (клик не дошёл или ролл дал тот же результат)"))
+                + ("" if changed else " (клик не дошёл или ролл дал тот же результат)")
+                + f", сейчас: {rarity_for_log(text)}")
             if not text:
                 log(f"ОШИБКА: предмет не скопирован за {int((time.time() - t0) * 1000)} мс")
                 self.root.after(0, self.set_status_key, "not_copied", WARN)
                 return
+            if changed:
+                if may_be_late:  # это мог быть опоздавший ответ на прошлый клик: ждём ответ на этот
+                    wait_until(t0 + SETTLE)
+                    fresh = self.grab(p["gap"], p["poll"], self.log_clip_error)
+                    log(f"контрольное чтение: предмет изменился ещё раз: {bool(fresh) and fresh != text}")
+                    text = fresh or text
+                self.rolls += 1
             self.last_text = text
-            self.rolls += 1
+            self.unresolved = not changed  # F6 во время проверки мог сбросить его раньше времени
             ms = int((time.time() - t0) * 1000)
-            trace = []
-            if cfg["kind"] == "map":
-                self.finish_map_roll(cfg, text, ms, trace)
-                return
-            ctx = parse_item_context(self.db, text) if self.db else None
-            rules_list = [resolve_target(self.db, t, ctx, self.res_cache) for t in list(self.targets)]
-            trace.append("  предмет: " + (f"{ctx['cls']} / {ctx['base']['name']} ilvl {ctx['ilvl']} "
-                                          f"влияния {ctx['infl']}" if ctx else "база не определена, "
-                                          "используются сохранённые правила"))
-            ok, code, data = check(text, cfg["text"], cfg["mode"], rules_list, trace, cfg["logic"])
-            msg = self.t("res_" + code, **data) + f" [{self.t('ms', n=ms)}]"
-            shown, parsed = result_for_log(text, data, trace)
-            log(f"РОЛЛ #{self.rolls} ({ms} мс) режим «{cfg['mode']}» логика «{cfg['logic']}» -> "
-                f"{ok}: {code} {shown}\n--- текст предмета ---\n{item_for_log(text)}\n--- разбор ---\n{parsed}")
-            if ok:
-                self.locked = True
-                if cfg["sound"]:
-                    winsound.MessageBeep(winsound.MB_OK)
-                self.root.after(0, self.set_status_raw,
-                                self.t("stop_found", msg=msg, n=self.rolls), OK)
-            elif ok is None:
-                self.root.after(0, self.set_status_raw, msg, WARN)
-            else:
-                self.root.after(0, self.set_status_raw,
-                                self.t("keep_rolling", n=self.rolls, msg=msg, cur=cfg["currency"]), TXT)
+            check_roll = self.check_map_roll if cfg["kind"] == "map" else self.check_item_roll
+            ok, msg = check_roll(cfg, text, ms, changed)
+            self.show_result(cfg, ok, msg, text, changed)
         finally:
             self.busy = False
 
-    def finish_map_roll(self, cfg, text, ms, trace):
+    def wait_for_change(self, before: str, t0: float, p: dict) -> tuple[str, bool, int]:
+        """Читает предмет, пока он не станет другим или не выйдет срок.
+        Возвращает последний непустой текст, изменился ли предмет и число попыток. Прежний предмет
+        в ранних чтениях ничего не доказывает (ответа ещё не было), поэтому помним только поздние."""
+        deadline, tries, notified, seen = t0 + p["max"], 0, False, ""
+        while True:
+            started = time.time()
+            text = self.grab(p["gap"], p["poll"], self.log_clip_error)
+            tries += 1
+            if started >= min(t0 + LATE_AFTER, deadline):
+                seen = text or seen
+            if text and text != before:
+                return text, True, tries
+            if started >= deadline:
+                return seen, False, tries
+            now = time.time()
+            late = now - t0 > LATE_AFTER
+            if late and not notified:
+                notified = True
+                self.root.after(0, self.set_status_key, "wait_server", WARN)
+            next_read = now + (max(p["retry"], LATE_RETRY) if late else p["retry"])
+            # последнее чтение всегда в deadline: ещё одно прямо перед ним ничего не даст
+            wait_until(next_read if deadline - next_read > LATE_RETRY / 2 else deadline)
+
+    def check_item_roll(self, cfg, text, ms, changed):
+        trace = []
+        ctx = parse_item_context(self.db, text) if self.db else None
+        rules_list = [resolve_target(self.db, t, ctx, self.res_cache) for t in list(self.targets)]
+        trace.append("  предмет: " + (f"{ctx['cls']} / {ctx['base']['name']} ilvl {ctx['ilvl']} "
+                                      f"влияния {ctx['infl']}" if ctx else "база не определена, "
+                                      "используются сохранённые правила"))
+        ok, code, data = check(text, cfg["text"], cfg["mode"], rules_list, trace, cfg["logic"])
+        msg = self.t("res_" + code, **data) + f" [{self.t('ms', n=ms)}]"
+        shown, parsed = result_for_log(text, data, trace)
+        log(f"РОЛЛ #{self.rolls}{'' if changed else ', без изменений'} ({ms} мс) режим «{cfg['mode']}» "
+            f"логика «{cfg['logic']}» -> {ok}: {code} {shown}\n--- текст предмета ---\n"
+            f"{item_for_log(text)}\n--- разбор ---\n{parsed}")
+        return ok, msg
+
+    def check_map_roll(self, cfg, text, ms, changed):
+        trace = []
         ok, code, data = check_map(text, cfg["banned"], cfg["custom"], cfg["mins"], self.map_known, trace)
         props = data.get("props", "")
         msg = self.t("res_" + code, **data) + (f"  [{props}]" if props else "") + f" [{self.t('ms', n=ms)}]"
         shown, parsed = result_for_log(text, data, trace)
-        log(f"КАРТА #{self.rolls} ({ms} мс) -> {ok}: {code} {shown} | мины {cfg['mins']} | "
-            f"запрещено {len(cfg['banned'])} + {list(cfg['custom'])}\n--- текст предмета ---\n"
-            f"{item_for_log(text)}\n--- разбор ---\n{parsed}")
-        if ok:
-            self.locked = True
-            if cfg["sound"]:
-                winsound.MessageBeep(winsound.MB_OK)
-            self.root.after(0, self.set_status_raw, self.t("stop_found", msg=msg, n=self.rolls), OK)
+        log(f"КАРТА #{self.rolls}{'' if changed else ', без изменений'} ({ms} мс) -> {ok}: {code} {shown} | "
+            f"мины {cfg['mins']} | запрещено {len(cfg['banned'])} + {list(cfg['custom'])}\n"
+            f"--- текст предмета ---\n{item_for_log(text)}\n--- разбор ---\n{parsed}")
+        return ok, msg
+
+    def show_stop(self, text):
+        """В потоке окна: слежение могли выключить, тогда клики не блокируются и «СТОП» был бы неправдой."""
+        if self.active:
+            self.set_status_raw(text, OK)
         else:
-            text_out = msg if ok is None else self.t("keep_rolling", n=self.rolls, msg=msg,
-                                                     cur=cfg["currency"])
-            self.root.after(0, self.set_status_raw, text_out, WARN if ok is None else TXT)
+            self.set_status_key("st_off", DIM)
+
+    def show_result(self, cfg, ok, msg, text, changed):
+        """Блокировка и сигнал, если цель выпала (в том числе на предмете, который клик не изменил)."""
+        if ok:
+            if self.active:  # могли выключить во время проверки
+                self.locked = True
+                if cfg["sound"]:
+                    winsound.MessageBeep(winsound.MB_OK)
+            self.root.after(0, self.show_stop, self.t("stop_found", msg=msg, n=self.rolls))
+        elif ok is None:
+            self.root.after(0, self.set_status_raw, msg, WARN)
+        elif not changed:
+            self.root.after(0, self.set_status_key, idle_status(cfg, text), WARN)
+        elif rarity_of(text) == "Normal" and crafts_from_normal(cfg):
+            self.root.after(0, self.set_status_key, "scoured", TXT)
+        else:
+            self.root.after(0, self.set_status_raw,
+                            self.t("keep_rolling", n=self.rolls, msg=msg, cur=cfg["currency"]), TXT)
 
     def settings_data(self):
         return {"cat": self.v_cat.get(), "cls": self.v_cls.get(),
@@ -1249,6 +1358,13 @@ class App(SettingsScreen, MapMode):
             keyboard.unhook_all()
         except Exception:
             pass
+        # сначала дожидаемся конца копирования: до него слежение за Ctrl и Alt ещё нужно
+        try:
+            finish_copying()
+            if self.key_watch:
+                self.key_watch.stop()
+        except Exception as e:  # noqa: BLE001 - окно должно закрыться в любом случае
+            log(f"слежение за клавишами не остановлено: {type(e).__name__}")
         self.root.destroy()
 
 
