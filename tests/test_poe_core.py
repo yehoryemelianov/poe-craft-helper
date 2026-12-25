@@ -8,7 +8,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from poe_core import _loose, _ranges_of, check, make_accepted, parse_mods  # noqa: E402
+from poe_core import _loose, _ranges_of, check, make_accepted, parse_mods
 
 BOOTS = """Item Class: Boots
 Rarity: Rare

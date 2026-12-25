@@ -1,4 +1,4 @@
-"""Core logic: mod database, tiers, influences, parsing the copied item, stop conditions, logging."""
+"""Логика: база модов, тиры, влияния, разбор предмета из буфера, проверка условия, лог."""
 import ctypes
 import difflib
 import json
@@ -10,13 +10,15 @@ import threading
 import time
 import unicodedata
 
-MODE_ONLY = "only"   # only the selected mods; no other mods may be on the item
-MODE_ANY = "any"     # other mods do not matter
+VERSION = "1.1.0"
+
+MODE_ONLY = "only"   # только выбранные моды, чужих на предмете быть не должно
+MODE_ANY = "any"     # прочие моды не важны
 
 NUM = re.compile(r"\(?\d+(?:\.\d+)?(?:-\d+(?:\.\d+)?)?\)?")
 VAL = re.compile(r"\((-?\d+(?:\.\d+)?)-(-?\d+(?:\.\d+)?)\)|(-?\d+(?:\.\d+)?)")
 ROLL_RANGE = re.compile(r"(?<=\d)\(-?\d+(?:\.\d+)?--?\d+(?:\.\d+)?\)")  # 172(170-179)% -> 172%
-# mod header in Ctrl+Alt+C output; Prefix/Suffix/Implicit may be preceded by a qualifier
+# заголовок мода в Ctrl+Alt+C; перед Prefix/Suffix/Implicit может стоять уточнение
 # (Fractured, Master Crafted, Searing Exarch, ...)
 MOD_HEADER = re.compile(r"^\{\s*(?:(?P<q>[A-Za-z' ]+?)\s+)?(?P<k>Implicit|Prefix|Suffix)\s+Modifier", re.I)
 ANY_HEADER = re.compile(r"^\{.*Modifier.*\}\s*$", re.I)
@@ -25,12 +27,12 @@ APPDATA = os.path.join(os.environ.get("APPDATA", "."), "PoECraftHelper")
 LOG_PATH = os.path.join(APPDATA, "log.txt")
 
 
-# ---------------- log ----------------
+# ---------------- лог ----------------
 _logq = queue.Queue()
 
 
 def log(msg):
-    """Writes a line to the log (in a separate thread so the mouse hook is not slowed down)."""
+    """Пишет строку в лог (в отдельном потоке, чтобы не тормозить перехват мыши)."""
     _logq.put((time.time(), msg))
 
 
@@ -59,7 +61,7 @@ def resource_path(name):
     return os.path.join(base, name)
 
 
-REMINDERS = set()  # game reminder lines (from the database), see parse_mods
+REMINDERS = set()  # поясняющие строки игры (из базы), см. parse_mods
 
 
 def load_db():
@@ -72,9 +74,9 @@ def load_db():
         return None
 
 
-# ---------------- database: mods and tiers ----------------
+# ---------------- база: моды и тиры ----------------
 def spawn_info(mod, tags):
-    """(weight, matched tag): the first matching tag in the list wins, as in the game."""
+    """(вес, сработавший тег): берётся первый подходящий тег из списка, как в игре."""
     for tag, weight in mod["w"]:
         if tag in tags:
             return weight, tag
@@ -87,8 +89,8 @@ def influence_tags(db, cls, influences):
 
 
 def groups_for(db, cls, base, ilvl, influences=(), extra_tags=()):
-    """{(group, type): {"mods": [T1..Tn], "inf": influence id or None}} - only mods that can
-    roll on this base (including influences) and are available at this ilvl."""
+    """{(группа, тип): {"mods": [T1..Tn], "inf": id влияния или None}} - только то, что может
+    выпасть на этой базе (с учётом влияний) и доступно на данном ilvl."""
     tags = set(base["tags"]) | {"default"} | influence_tags(db, cls, influences) | set(extra_tags)
     inf_by_tag = {t: i for i in influences for t in influence_tags(db, cls, [i])}
     groups = {}
@@ -97,8 +99,8 @@ def groups_for(db, cls, base, ilvl, influences=(), extra_tags=()):
             continue
         weight, tag = spawn_info(m, tags)
         if weight > 0:
-            # one game group can combine different mods (Armour/Evasion/ES, different gem supports,
-            # Fire/Cold/...): each has its own tiers, so split them by mod text
+            # одна игровая группа может объединять разные моды (Armour/Evasion/ES, разные поддержки
+            # камней, Fire/Cold/...): тиры у каждого свои, поэтому делим по тексту мода
             gk = m["group"] + "|" + _loose("\n".join(_template(m["text"])))
             g = groups.setdefault((gk, m["type"]), {"mods": [], "inf": None})
             g["mods"].append(m)
@@ -106,7 +108,7 @@ def groups_for(db, cls, base, ilvl, influences=(), extra_tags=()):
                 g["inf"] = inf_by_tag[tag]
     res = {}
     for key, g in groups.items():
-        # tiers are ordered by level; on ties (eldritch implicits) by the size of the values
+        # тир считается по уровню, при равенстве (эльдрич-имплисты) - по величине значений
         g["mods"].sort(key=lambda x: (-x["lvl"], -_top_value(x["text"])))
         if any(x["lvl"] <= ilvl for x in g["mods"]):
             res[key] = g
@@ -123,7 +125,7 @@ SECTION_NAMES = {"exarch": "SEARING EXARCH", "eater": "EATER OF WORLDS", "implic
 
 
 def section_of(key, g, inf_names):
-    """Section name in the mod list (like the ELDER / CRUSADER blocks in Craft of Exile)."""
+    """Название секции в списке модов (как блоки ELDER / CRUSADER в Craft of Exile)."""
     if key[1] in SECTION_NAMES:
         return SECTION_NAMES[key[1]]
     return inf_names[g["inf"]].upper() if g["inf"] else "STANDARD"
@@ -137,10 +139,10 @@ def tier_text(m):
     return m["text"].replace("\n", " / ")
 
 
-# ---------------- stop conditions ----------------
+# ---------------- условия остановки ----------------
 def _ranges_of(text):
-    """Value ranges in the mod text, as absolute values in ascending order: "reduced" mods store
-    (15-11) in the game data, but the item shows them in ascending order."""
+    """Диапазоны значений в тексте мода по модулю и по возрастанию: у "reduced"-модов в данных игры
+    записано (15-11), а на предмете показывается по возрастанию."""
     out = []
     for line in text.splitlines():
         for a, b, single in VAL.findall(line):
@@ -150,27 +152,27 @@ def _ranges_of(text):
 
 
 ZERO_WIDTH = re.compile("[​-‏⁠﻿]")
-TAIL_NOTE = re.compile(r"\s+[—–]\s+.*$")  # " - Unscalable Value" and other game notes
+TAIL_NOTE = re.compile(r"\s+[—–]\s+.*$")  # " - Unscalable Value" и другие пометки игры
 TAIL_TAG = re.compile(r"\s*\((?:crafted|fractured|implicit|enchant|synthesised|desecrated)\)\s*$", re.I)
 
 
 def _norm_line(ln):
-    """Normalises a mod line (from the database or from the game): removes invisible characters,
-    game notes, numbers and a trailing "Support"."""
+    """Приводит строку мода к единому виду (и из базы, и из игры): без невидимых символов,
+    пометок игры, чисел и слова Support на конце."""
     ln = unicodedata.normalize("NFKC", ln).replace(" ", " ")
     ln = ZERO_WIDTH.sub("", ln).strip()
     ln = TAIL_NOTE.sub("", ln)
     ln = TAIL_TAG.sub("", ln)
     ln = NUM.sub("#", ln.strip())
-    ln = re.sub(r"\s+Support$", "", ln)  # "...Level # Fortify Support" and "...Level # Fortify" are the same
+    ln = re.sub(r"\s+Support$", "", ln)  # "...Level # Fortify Support" и "...Level # Fortify" - одно и то же
     return re.sub(r"\s+", " ", ln).strip().lower()
 
 
 def _loose(s):
-    """Group key that ignores singular/plural (Enemy = Enemies, Charge = Charges)."""
+    """Ключ группы без единственного/множественного числа (Enemy = Enemies, Charge = Charges)."""
     out = []
     for w in re.findall(r"[#\w'%+-]+", s):
-        if w in ("a", "an"):  # "an additional Target" (1) and "# additional Targets" are the same mod
+        if w in ("a", "an"):  # "an additional Target" (1) и "# additional Targets" - один и тот же мод
             w = "#"
         w = re.sub(r"ies$", "y", w) if len(w) > 4 else w
         out.append(w[:-1] if len(w) > 3 and w.endswith("s") else w)
@@ -182,12 +184,12 @@ def _template(text):
 
 
 def _qn(s):
-    """Mod name, ignoring differences in apostrophes and case."""
+    """Имя мода без различий в апострофах/регистре."""
     return re.sub(r"[’‘`´]", "'", s).strip().casefold()
 
 
 def make_accepted(all_groups, key, n):
-    """Accepts the selected tier and every better one (T1..Tn). Returns a list of matching rules."""
+    """Принимаем выбранный тир и все лучшие (T1..Tn). Возвращает список правил сопоставления."""
     mods = all_groups[key]["mods"]
     taken, rest = mods[: n + 1], mods[n + 1:]
     rest_names = {(m["type"], m["name"]) for m in rest}
@@ -199,10 +201,10 @@ def make_accepted(all_groups, key, n):
         rng = _ranges_of(m["text"])
         rules.append({
             "type": m["type"], "name": m["name"], "tier": mods.index(m) + 1,
-            "unique": nm not in others,            # the name is unique, so the name alone is enough
+            "unique": nm not in others,            # имя уникально - достаточно имени
             "tmpl": _template(m["text"]),
-            "all_ranges": rng,                     # value ranges of this tier
-            "ranges": rng if nm in rest_names else None,  # several tiers share the name, so values are required
+            "all_ranges": rng,                     # диапазоны значений этого тира
+            "ranges": rng if nm in rest_names else None,  # имя делят разные тиры - значения обязательны
         })
     return rules
 
@@ -216,10 +218,10 @@ def _in_ranges(vals, rng):
 
 
 def match_detail(rule, mod):
-    """(matched?, details). A mod counts as wanted if:
-       A) the name and text match (and the values, if several tiers share the name), or
-       B) the name is unique among the mods of the item/base (the name is enough), or
-       C) the text matches and the values fall within the tier's range (name ignored)."""
+    """(совпало?, подробности). Мод считается нужным, если:
+       A) совпали имя и текст (и значения, если имя делят разные тиры), либо
+       B) имя уникально среди модов предмета/базы (достаточно имени), либо
+       C) совпал текст и значения попадают в диапазон тира (имя не важно)."""
     typ, lines, name = mod[0], mod[1], mod[2]
     info = {"type_ok": typ == rule["type"], "name_ok": _qn(name) == _qn(rule["name"])}
     if not info["type_ok"]:
@@ -232,7 +234,7 @@ def match_detail(rule, mod):
         ratio = difflib.SequenceMatcher(None, " | ".join(got), " | ".join(rule["tmpl"])).ratio()
     else:
         ratio = 0.0
-    tmpl_ok = ratio == 1.0  # fuzzy matches are NOT accepted (Fire/Cold, Fortify/Momentum, etc.)
+    tmpl_ok = ratio == 1.0  # нечёткие совпадения НЕ принимаем (Fire/Cold, Fortify/Momentum и т.п.)
     vals = [abs(float(x)) for x in re.findall(r"-?\d+(?:\.\d+)?", "\n".join(lines))]
     vals_ok = _in_ranges(vals, rule["all_ranges"])
     info.update(tmpl_ratio=round(ratio, 3), tmpl_ok=tmpl_ok, vals=vals, vals_ok=vals_ok)
@@ -251,12 +253,12 @@ def rule_matches(rule, mod):
     return match_detail(rule, mod)[0]
 
 
-# ---------------- parsing the item from the clipboard ----------------
+# ---------------- разбор предмета из буфера ----------------
 def parse_mods(text, unknown=None):
-    """[(type, [lines], name)] for the item's mods (needs the Ctrl+Alt+C text).
-    Headers that could not be parsed go into unknown (for the log)."""
+    """[(тип, [строки], имя)] для модов предмета (нужен текст из Ctrl+Alt+C).
+    Заголовки, которые не удалось разобрать, складываются в unknown (для лога)."""
     mods, cur = [], None
-    in_rem = False  # inside a multi-line reminder (waiting for the line that closes the bracket)
+    in_rem = False  # внутри многострочного пояснения (ждём строку, закрывающую скобку)
     for raw in text.splitlines():
         line = raw.strip()
         if line.startswith("{") and ANY_HEADER.match(line):
@@ -266,7 +268,7 @@ def parse_mods(text, unknown=None):
                 nm = re.search(r'"([^"]+)"', line)
                 kind = m.group("k").lower()
                 q = (m.group("q") or "").lower()
-                if kind == "implicit":  # eldritch implicits are told apart by their source
+                if kind == "implicit":  # eldritch-имплисты различаем по источнику
                     kind = "exarch" if "exarch" in q else "eater" if "eater" in q else "implicit"
                 cur = (kind, [], nm.group(1) if nm else "")
                 mods.append(cur)
@@ -280,8 +282,8 @@ def parse_mods(text, unknown=None):
             if in_rem:
                 in_rem = not line.endswith(")")
                 continue
-            # reminder lines in brackets ("(Attributes are Strength, Dexterity, and Intelligence)",
-            # "(Recently refers to the past 4 seconds)") are not part of the mod, but "(10-20)% ..." is
+            # поясняющие строки в скобках ("(Attributes are Strength, Dexterity, and Intelligence)",
+            # "(Recently refers to the past 4 seconds)") - не часть мода; а "(10-20)% ..." - часть
             if line.startswith("(") and (line in REMINDERS or (
                     line.endswith(")") and not re.match(r"^\(\d", line))):
                 in_rem = not line.endswith(")")
@@ -291,31 +293,34 @@ def parse_mods(text, unknown=None):
 
 
 def check(text, wanted, mode, targets=None, trace=None, logic="any"):
-    """Checks the item. Returns (ok, code, data): ok is True/False/None (None - could not read).
+    """Проверка предмета. Возвращает (ok, код, данные): ok True/False/None (None - не прочитали).
 
-    targets - list of targets, each target = a list of rules from make_accepted (a target is hit
-    if any of its rules matches). logic: "any" - any target is enough, "all" - all are required.
-    mode: "any" - other mods do not matter, "only" - no other mods may be on the item.
-    Without targets, the text `wanted` is searched for among prefixes/suffixes. trace - list of log lines."""
+    targets - список целей, каждая цель = список правил из make_accepted (цель сработала, если
+    подошло любое её правило). logic: "any" - достаточно любой цели, "all" - нужны все.
+    mode: "any" - прочие моды не важны, "only" - на предмете не должно быть чужих модов.
+    Без целей ищется текст wanted среди префиксов/суффиксов. trace - список строк для лога."""
     unknown = []
     mods = parse_mods(text, unknown)
     t = trace.append if trace is not None else (lambda _s: None)
     for u in unknown:
-        t(f"  ! unrecognised mod header: {u}")
+        t(f"  ! нераспознанный заголовок мода: {u}")
+    if not mods and re.search(r"^Rarity:\s*Normal\s*$", text, re.M):
+        t("  предмет без модов (после Scour)")
+        return False, "not_found", {"n": 0}
     if not mods:
-        t("  ! no mods found in the text")
+        t("  ! модов в тексте не найдено")
         return None, "unreadable", {}
     explicit = [m for m in mods if m[0] in ("prefix", "suffix")]
     n = len(explicit)
     w = wanted.lower().strip()
     if not targets:
         targets = []
-    hits, near = [], []          # hits[i] - item mods that matched target i
+    hits, near = [], []          # hits[i] - моды предмета, подошедшие цели i
     if targets:
         for ti, rules in enumerate(targets):
             hits.append([])
             if not rules:
-                t(f"  target {ti + 1}: this base cannot roll this mod - skipped")
+                t(f"  цель {ti + 1}: на этой базе такого мода нет - пропуск")
                 continue
             for m in mods:
                 res = [match_detail(r, m) for r in rules]
@@ -324,27 +329,27 @@ def check(text, wanted, mode, targets=None, trace=None, logic="any"):
                                    for _, i in res):
                     near.append(m)
                 best = max(res, key=lambda x: (x[0], x[1].get("tmpl_ratio", 0), x[1]["name_ok"]))[1]
-                t(f"  target {ti + 1}: mod {m[0]} «{m[2]}» {m[1]} -> {'MATCH' if hit else 'no'}  "
-                  f"(best rule: {best})")
+                t(f"  цель {ti + 1}: мод {m[0]} «{m[2]}» {m[1]} -> {'ПОДХОДИТ' if hit else 'нет'}  "
+                  f"(лучшее правило: {best})")
                 if hit:
                     hits[ti].append(m)
     else:
         hits.append([m for m in explicit if w and any(w in ln.lower() for ln in m[1])])
         for m in explicit:
-            t(f"  mod {m[0]} «{m[2]}» {m[1]} -> {'MATCH' if m in hits[0] else 'no'}  (text search «{w}»)")
+            t(f"  мод {m[0]} «{m[2]}» {m[1]} -> {'ПОДХОДИТ' if m in hits[0] else 'нет'}  (поиск текста «{w}»)")
 
     got = [bool(h) for h in hits]
     ok = all(got) if logic == "all" else any(got)
     if not ok:
         if near:
-            t(f"  ! SIMILAR mod not recognised (text format?): {near}")
+            t(f"  ! ПОХОЖИЙ мод не распознан (формат текста?): {near}")
             return False, "near", {"n": n}
         if logic == "all" and any(got):
             return False, "missing_all", {"found": sum(got), "total": len(got)}
         return False, "not_found", {"n": n}
 
     implicit_only = bool(targets) and all(r[0]["type"] in IMPLICIT_TYPES for r in targets)
-    if mode == "only" and not implicit_only:  # the "only selected" mode does not apply to implicits
+    if mode == "only" and not implicit_only:  # для имплиситов режим "только выбранные" не применяется
         wanted_ids = {id(m) for h in hits for m in h}
         foreign = [m for m in explicit if id(m) not in wanted_ids]
         if foreign:
@@ -354,7 +359,7 @@ def check(text, wanted, mode, targets=None, trace=None, logic="any"):
     return True, "found", {"n": n}
 
 
-# ---------------- the item being rolled ----------------
+# ---------------- предмет, который роллим ----------------
 INF_LINES = {"Shaper Item": "shaper", "Elder Item": "elder", "Crusader Item": "crusader",
              "Hunter Item": "basilisk", "Redeemer Item": "eyrie", "Warlord Item": "adjudicator"}
 _BASE_INDEX = {}
@@ -371,8 +376,8 @@ def _base_index(db):
 
 
 def parse_item_context(db, text):
-    """Detects the item's base, ilvl and influences from its text. None if the base is not found.
-    Needed so a target works on any base: each base has its own tier table."""
+    """Определяет по тексту предмета его базу, ilvl и влияния. None, если базу найти не удалось.
+    Нужно, чтобы цель работала на любой базе: таблица тиров у каждой базы своя."""
     head = []
     for ln in text.splitlines():
         ln = ln.strip()
@@ -384,7 +389,7 @@ def parse_item_context(db, text):
     found = [name for name in idx if any(name in h for h in head)]
     if not found:
         return None
-    name = max(found, key=len)  # longest match (Cobalt Jewel, not Jewel)
+    name = max(found, key=len)  # самое длинное совпадение (Cobalt Jewel, а не Jewel)
     cls, base = idx[name]
     m = re.search(r"^Item Level:\s*(\d+)", text, re.M)
     infl = [INF_LINES[ln.strip()] for ln in text.splitlines() if ln.strip() in INF_LINES]
@@ -392,8 +397,8 @@ def parse_item_context(db, text):
 
 
 def resolve_target(db, target, ctx, cache):
-    """Target rules for a specific item: the mod and tier number are kept, but the tier list comes
-    from the item's base. Without context (base not detected) - the rules saved when it was added."""
+    """Правила цели для конкретного предмета: мод и номер тира сохраняются, а список тиров берётся
+    у базы предмета. Без контекста (базу не определили) - правила, сохранённые при добавлении."""
     if not ctx:
         return target["rules"]
     extra = tuple(target.get("extra", ())) if ctx["cls"] == "Cluster Jewel" else ()
@@ -406,9 +411,9 @@ def resolve_target(db, target, ctx, cache):
     return make_accepted(groups, target["key"], target["best"] - 1)
 
 
-# ---------------- game window ----------------
+# ---------------- окно игры ----------------
 def poe_is_foreground():
-    """True if the Path of Exile window is active (class POEWindowClass or title Path of Exile)."""
+    """True, если активно окно Path of Exile (класс POEWindowClass или заголовок Path of Exile)."""
     try:
         hwnd = _user32.GetForegroundWindow()
         if not hwnd:
@@ -421,13 +426,13 @@ def poe_is_foreground():
         _user32.GetWindowTextW(hwnd, title, 256)
         return title.value.startswith("Path of Exile")
     except Exception:
-        return True  # could not tell - behave as before
+        return True  # не смогли определить - работаем как раньше
 
 
-# ---------------- copying the item ----------------
+# ---------------- копирование предмета ----------------
 _user32 = ctypes.windll.user32 if os.name == "nt" else None
 KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE = 0x0002, 0x0008
-SC_CTRL, SC_ALT, SC_C = 0x1D, 0x38, 0x2E  # hardware scan codes: independent of keyboard layout
+SC_CTRL, SC_ALT, SC_C = 0x1D, 0x38, 0x2E  # аппаратные коды: не зависят от раскладки
 
 
 def _key(scan, up=False):
@@ -435,8 +440,8 @@ def _key(scan, up=False):
 
 
 def copy_item(gap=0.03):
-    """Ctrl+Alt+C: local copy of the item to the clipboard (no server action).
-    gap - pause between key presses: smaller = faster, larger = more reliable."""
+    """Ctrl+Alt+C: локальное копирование предмета в буфер (серверного действия нет).
+    gap - пауза между нажатиями: меньше = быстрее, больше = надёжнее."""
     for sc in (SC_CTRL, SC_ALT, SC_C):
         _key(sc)
         time.sleep(gap)

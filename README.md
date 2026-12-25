@@ -1,88 +1,77 @@
 # PoE Craft Helper
 
-![tests](https://github.com/yehoryemelianov/poe-craft-helper/actions/workflows/tests.yml/badge.svg)
+Blocks your next click when the mod you want lands on a Path of Exile 1 item.
 
-A Windows desktop tool for **Path of Exile 1** that watches an item while you craft it and stops you when the mod you want appears.
+![Rolling a ring until 65 mana lands: the program shows STOP and blocks the next click](docs/crafting.gif)
 
-![Main window: choosing crafting method](docs/ScreenShotMainGUi.png)
-![Main window: choosing a mod, tier and targets](docs/ScreenShotMainGuiNormalSpam.png)
+When you spam currency it is easy to click past a good roll. Pick the mods you want, then craft as
+usual. After each of your clicks the program copies the item text and checks it. On a hit it beeps
+and blocks the left mouse button in the game until you press F9.
 
+## Download
 
-In Path of Exile you roll random modifiers onto an item by clicking currency on it. It is easy to click once too often and overwrite the mod you were waiting for. This tool reads the item after every click and **blocks the next click** as soon as the target mod is on it.
+[PoECraftHelper.exe](https://github.com/yehoryemelianov/poe-craft-helper/releases/latest/download/PoECraftHelper.exe)
+for Windows 10 and 11. There is no installer. The file is not signed, so SmartScreen may show a warning.
 
-It never clicks or sends anything to the game server by itself. You click the currency yourself, one click per server action. The tool only reads the item text and can hold back your next click.
+## Usage
 
-## How it works
+The game client has to be in English, because the program reads English item text.
 
-1. **Mod database.** `build_db.py` downloads the game data from [RePoE](https://repoe-fork.github.io/) and builds `poe_mods_db.json`: 10 item categories, 31 item classes, about 1,080 base types and 7,600+ mods with their tiers, spawn weights and influence tags.
-2. **Pick a target.** In the UI you choose the item base, item level and influences. The tool shows only the mods that can actually roll on that base, grouped by tier. You pick a mod and the worst tier you accept, and you can add several targets with *any* / *all* logic.
-3. **Watch.** After each of your left clicks inside the game window, the tool:
-   - sends `Ctrl+Alt+C` (the game's local "copy advanced item text", no server action) using hardware scan codes, so it works with any keyboard layout;
-   - polls the clipboard until the item text **changes**, so it never reads a stale item before the server has replied;
-   - parses the mods and compares them with the target rules.
-4. **Stop.** When a target is hit, a low-level mouse hook swallows further left clicks in the game window and a sound plays. `F9` unlocks clicks, `F6` turns watching on and off.
+1. Choose the item base and item level, then a mod and the worst tier you would accept. Add it as a target.
+2. Hover the item in game and press F6 to start tracking.
+3. Click with your currency. When the program beeps and clicks stop working, look at the item. F9 unlocks them.
 
-There is also a **map mode**: you ban map mods you do not want and set minimum quantity, rarity and pack size. The tool stops when a rolled map passes all the rules.
+You can add several targets and ask for any of them or all of them. F6 can be changed to F1-F5, F7,
+F11 or F12. Targets are not saved when you close the program.
 
-## Matching mods correctly
+There is also a map mode: ban the mods you can't run and set minimums such as item quantity.
+I have not confirmed it on real maps yet, so check the result yourself.
 
-Matching a rolled mod to a tier is harder than a text search:
+![Item crafting: a Coral Ring with a target of T2 life or better](docs/item-crafting.png)
 
-- **The same mod name is shared by several tiers.** If the name is not unique, the value ranges of the accepted tiers are checked.
-- **Different mods share one game group** (for example Armour, Evasion and Energy Shield). Groups are therefore split by normalised mod text.
-- **The game text adds noise:** roll ranges like `172(170-179)%`, zero-width characters, notes like `— Unscalable Value`, reminder lines in brackets, singular and plural forms. All of this is normalised away before comparing.
-- **Fuzzy matches are rejected on purpose**, so *Fire* never matches *Cold* and *Fortify* never matches *Momentum*. A near miss is logged as "similar mod not recognised" instead of silently passing.
-- **"Only" mode** stops only when no other prefixes or suffixes are on the item.
+## Is it safe?
 
-Every roll is written with the full item text and the matching decision to `%APPDATA%\PoECraftHelper\log.txt`, so a wrong decision can be traced.
+GGG has not approved this program, and I can't promise that using it carries no risk to your account.
 
-## Tech
+It never clicks for you, and it does not read or change the game's memory or files. This is what it does do:
 
-- Python 3.13, CustomTkinter UI with English, Ukrainian and Russian translations
-- `pynput` low-level mouse hook, `keyboard` hotkeys, `ctypes` / WinAPI for scan-code input and the foreground window check
-- A worker thread for reading and checking, so the mouse hook and the UI never block; logging goes through a queue
-- `pytest` unit tests for the parser and the matching logic, run by GitHub Actions
-- PyInstaller for a single-file `.exe`
+- It sends Ctrl+Alt+C when you start tracking and after each click. If the item has not changed yet,
+  it repeats the keys for about 2 seconds (3 in the "Reliable" speed setting).
+- It clears your clipboard and puts the item text there.
+- It installs global mouse and keyboard hooks. From the keyboard it reacts only to the tracking key and F9.
+- It blocks the left button while it checks an item and after a hit. By default this applies only to
+  the Path of Exile window.
 
-## Download (Run from source)
+## How a mod is matched
 
-Windows only (it uses WinAPI and `winsound`).
+The program reads the base, item level and influence from the item and works out the tiers from
+7,714 mods (game data 3.30). A mod counts when its name and text match. If several tiers share a
+name, the rolled values have to fit the tier too.
 
-```powershell
-git clone https://github.com/yehoryemelianov/poe-craft-helper.git
-cd poe-craft-helper
-python -m pip install -r requirements.txt
-python build_db.py          # downloads game data and creates poe_mods_db.json
+If only the text matches, the values must fit the tier. If only the name matches, it counts when no
+other mod on that base has the same name. Text that merely looks similar is not enough.
+
+If something was missed, open an [issue](https://github.com/yehoryemelianov/poe-craft-helper/issues)
+and attach `%APPDATA%\PoECraftHelper\log.txt`. It contains the text of the items you rolled.
+
+## Run from source
+
+Python 3.13 on Windows:
+
+```
+pip install -r requirements.txt
+python build_db.py
 python poe_craft_helper.py
 ```
 
-In the game, put the cursor on the item, press `F6`, and click currency as usual.
+`build_db.py` downloads the current game data from [RePoE](https://repoe-fork.github.io/).
+The game's item icons are not in this repository, so a source build starts without them. You can set
+your own picture in Settings.
 
-## Tests
+For tests and the exe, install `requirements-dev.txt`, then run `python -m pytest` or
+`powershell -ExecutionPolicy Bypass -File build.ps1`.
 
-```powershell
-python -m pip install -r requirements-dev.txt
-python -m pytest
-```
+## License
 
-## Build the .exe
-
-```powershell
-pyinstaller --onefile --windowed --name PoECraftHelper --add-data "poe_mods_db.json;." poe_craft_helper.py
-```
-
-## Project structure
-
-| File | What it does |
-| --- | --- |
-| `poe_craft_helper.py` | Main window, mouse hook, watching loop |
-| `poe_core.py` | Mod database queries, item text parser, matching rules, logging |
-| `poe_maps.py`, `poe_maps_ui.py` | Map crafting mode |
-| `poe_ui.py` | Shared colours and widgets |
-| `poe_i18n.py` | UI translations (EN, UA, RU) |
-| `build_db.py` | Builds `poe_mods_db.json` from RePoE game data |
-| `tests/` | Unit tests |
-
-## Disclaimer
-
-A fan-made tool, not affiliated with Grinding Gear Games. It does not read game memory, inject anything or automate actions: every server action is your own click. Use it at your own risk.
+[MIT](LICENSE) for the code. Mod texts and item icons belong to Grinding Gear Games. This project is
+not affiliated with them.

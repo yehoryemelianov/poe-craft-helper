@@ -4,16 +4,21 @@ __pycache__/
 .venv/
 venv/
 .pytest_cache/
+.ruff_cache/
 
 # PyInstaller output
 build/
 dist/
+dist2/
 *.spec
 *.exe
 
 # Generated game data: run `python build_db.py` to create it
 poe_mods_db.json
 raw/
+
+# Game icons, not published here
+assets/modes/
 
 # Editors / OS
 .vscode/

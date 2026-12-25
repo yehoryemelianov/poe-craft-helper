@@ -1,14 +1,14 @@
-"""Map crafting screen (mixed into App from poe_craft_helper)."""
+"""Экран крафта карт (подмешивается в App из poe_craft_helper)."""
 import tkinter as tk
 
 import customtkinter as ctk
 
 from poe_core import log
 from poe_maps import PROPS, vocabulary
-from poe_ui import (ACCENT, CARD, CARD2, DIM, ERR, FONT, HDR, OK, TXT, ORBS, card, make_list)
+from poe_theme import ACCENT, BAN_BG, CARD, CARD2, DIM, ERR, HDR, OK, TXT
+from poe_ui import card, make_list, ui_font
 
 MAP_GROUPS = {"T1-16": "normal", "T16.5 / T17": "uber"}
-BAN_BG = "#4c1d1d"
 
 
 class MapMode:
@@ -45,13 +45,13 @@ class MapMode:
         return {"banned": self.map_banned, "custom": self.map_custom, "mins": self.map_mins(),
                 "group": self.v_map_group.get()}
 
-    # ------------------------------------------------------------ interface
+    # ------------------------------------------------------------ интерфейс
     def build_maps(self):
         left = ctk.CTkScrollableFrame(self.root, fg_color=CARD, corner_radius=12,
-                                      label_text=self.t("map_panel"), label_font=(FONT, 13, "bold"),
+                                      label_text=self.t("map_panel"), label_font=ui_font(13, True),
                                       label_text_color=DIM, label_fg_color=CARD)
         left.grid(row=1, column=0, sticky="nsew", padx=(14, 7), pady=(8, 7))
-        ctk.CTkLabel(left, text=self.t("map_mins"), text_color=TXT, wraplength=290,
+        ctk.CTkLabel(left, text=self.t("map_mins"), text_color=TXT, wraplength=275,
                      justify="left").pack(anchor="w", padx=6)
         grid = ctk.CTkFrame(left, fg_color="transparent")
         grid.pack(fill="x", padx=6, pady=(4, 10))
@@ -67,8 +67,8 @@ class MapMode:
         mid = card(self.root, self.t("map_mods"))
         mid.grid(row=1, column=1, sticky="nsew", padx=7, pady=(8, 7))
         ctk.CTkSegmentedButton(mid, values=list(MAP_GROUPS), variable=self.v_map_group,
-                               command=lambda _v: self.fill_map_list(), selected_color=ACCENT,
-                               unselected_color=CARD2, font=(FONT, 12, "bold")).pack(
+                               command=lambda _v: self.fill_map_list(),
+                               font=ui_font(12, True)).pack(
             fill="x", padx=14, pady=(0, 8))
         ctk.CTkEntry(mid, textvariable=self.v_map_search, placeholder_text=self.t("search_ph")).pack(
             fill="x", padx=14, pady=(0, 8))
@@ -90,7 +90,7 @@ class MapMode:
         ctk.CTkButton(row, text=self.t("map_add"), width=90, command=self.add_custom_ban).grid(
             row=0, column=1)
         ctk.CTkButton(row, text=self.t("clear_targets"), height=28, fg_color=CARD2, hover_color=HDR,
-                      command=self.clear_bans).grid(row=1, column=0, columnspan=2, sticky="ew",
+                      text_color=TXT, command=self.clear_bans).grid(row=1, column=0, columnspan=2, sticky="ew",
                                                     pady=(8, 0))
         ctk.CTkLabel(right, text=self.t("map_custom_lbl"), text_color=DIM, wraplength=340,
                      justify="left").pack(side="bottom", anchor="w", padx=14, pady=(0, 4))
@@ -109,7 +109,7 @@ class MapMode:
         self.lb_map.delete(0, "end")
         self.map_rows = []
         shown = [e for e in self.map_vocab if not e["bonus"] and (not q or q in e["label"].lower())]
-        if group == "uber":  # uber mod pool, boosted normal effects and other uber mods from the data
+        if group == "uber":  # пул uber-модов, усиленные обычные эффекты и прочие uber-моды из данных
             sections = [(self.t("map_uber_pool"), [e for e in shown if e["t17"]]),
                         (self.t("map_uber_strong"), [e for e in shown if e["t165"] and not e["t17"]]),
                         (self.t("map_uber_other"),
@@ -122,7 +122,7 @@ class MapMode:
                 entries.append(title)
             entries += lst
         for e in entries:
-            if isinstance(e, str):  # section header, not clickable
+            if isinstance(e, str):  # заголовок секции, не кликается
                 self.map_rows.append(None)
                 self.lb_map.insert("end", e)
                 self.lb_map.itemconfig("end", bg=HDR, fg=ACCENT, selectbackground=HDR,
@@ -137,7 +137,7 @@ class MapMode:
         self.lb_map.yview_moveto(top)
 
     def on_map_pick(self, _e=None):
-        """Click on a mod: add it to the banned list or remove it."""
+        """Клик по моду: добавить в запрещённые или убрать из них."""
         sel = self.lb_map.curselection()
         if not sel or sel[0] >= len(self.map_rows) or self.map_rows[sel[0]] is None:
             return
@@ -146,7 +146,7 @@ class MapMode:
             self.map_banned = [k for k in self.map_banned if k != key]
         else:
             self.map_banned = self.map_banned + [key]
-        log(f"MAPS: {'banned' if key in self.map_banned else 'allowed'} {self.map_labels[key]}")
+        log(f"КАРТЫ: {'запрещён' if key in self.map_banned else 'разрешён'} {self.map_labels[key]}")
         self.bans_changed()
 
     def fill_ban_list(self):
@@ -196,4 +196,4 @@ class MapMode:
         self.lb_target.configure(text="  ·  ".join(parts), text_color=OK)
 
 
-__all__ = ["MapMode", "ORBS"]
+__all__ = ["MapMode"]

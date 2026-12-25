@@ -1,31 +1,119 @@
-"""Shared interface colours and widgets."""
+"""Оформление (тема, шрифты) и общие виджеты интерфейса."""
 import tkinter as tk
 
 import customtkinter as ctk
 
-ORBS = ["Orb of Alteration", "Orb of Augmentation", "Chaos Orb", "Orb of Alchemy",
-        "Orb of Scouring", "Orb of Transmutation", "Regal Orb", "Exalted Orb", "Orb of Annulment"]
+from poe_theme import (
+    ACCENT,
+    ACCENT_HOVER,
+    BG,
+    BORDER,
+    CARD,
+    CARD2,
+    DIM,
+    ERR,
+    HDR,
+    HOVER,
+    ON_ACCENT,
+    SEL_BG,
+    SEL_HOVER,
+    TXT,
+    TXT_OFF,
+)
 
-BG, CARD, CARD2, HDR = "#12141a", "#1a1d25", "#232733", "#2c3345"
-TXT, DIM = "#e6e8ee", "#7c8394"
-ACCENT, OK, WARN, ERR = "#3b82f6", "#22c55e", "#f59e0b", "#ef4444"
-OK_BG = "#1d4d33"
-FONT = "Segoe UI"
+# способы спама (только те, где вы кликаете и предмет перероллится)
+ITEM_CRAFTS = ["Orb of Alteration (+ Augmentation)", "Chaos Orb", "Alchemy + Scouring", "Essence",
+               "Fossil (Resonator)", "Eldritch Chaos Orb", "Eldritch Ember / Ichor"]
+MAP_CRAFTS = ["Chaos Orb", "Alchemy + Scouring"]
+
+# шрифты письменностей, которых нет в Segoe UI
+FONTS = {"th": "Leelawadee UI", "ja": "Yu Gothic UI", "ko": "Malgun Gothic",
+         "zh_CN": "Microsoft YaHei UI"}
+FONT_BASE = "Segoe UI"
+FONT_WIDGET = "Roboto"  # шрифт виджетов customtkinter по умолчанию
+
+# цвета стандартных виджетов customtkinter (вместо встроенной синей темы)
+THEME = {
+    "CTk": {"fg_color": BG},
+    "CTkToplevel": {"fg_color": BG},
+    "CTkFrame": {"fg_color": CARD, "top_fg_color": CARD2, "border_color": BORDER},
+    "CTkButton": {"fg_color": ACCENT, "hover_color": ACCENT_HOVER, "border_color": BORDER,
+                  "text_color": ON_ACCENT, "text_color_disabled": TXT_OFF},
+    "CTkLabel": {"border_color": BORDER, "text_color": TXT},
+    "CTkEntry": {"fg_color": CARD2, "border_color": BORDER, "text_color": TXT,
+                 "placeholder_text_color": DIM},
+    "CTkCheckBox": {"fg_color": ACCENT, "border_color": DIM, "hover_color": ACCENT_HOVER,
+                    "checkmark_color": ON_ACCENT, "text_color": TXT, "text_color_disabled": TXT_OFF},
+    "CTkSwitch": {"fg_color": BORDER, "progress_color": SEL_BG, "button_color": TXT,
+                  "button_hover_color": ACCENT_HOVER, "text_color": TXT,
+                  "text_color_disabled": TXT_OFF},
+    "CTkRadioButton": {"fg_color": ACCENT, "border_color": DIM, "hover_color": ACCENT_HOVER,
+                       "text_color": TXT, "text_color_disabled": TXT_OFF},
+    "CTkProgressBar": {"fg_color": BORDER, "progress_color": ACCENT, "border_color": BORDER},
+    "CTkSlider": {"fg_color": BORDER, "progress_color": SEL_BG, "button_color": ACCENT,
+                  "button_hover_color": ACCENT_HOVER},
+    "CTkOptionMenu": {"fg_color": CARD2, "button_color": HDR, "button_hover_color": BORDER,
+                      "text_color": TXT, "text_color_disabled": TXT_OFF},
+    "CTkComboBox": {"fg_color": CARD2, "border_color": BORDER, "button_color": BORDER,
+                    "button_hover_color": SEL_HOVER, "text_color": TXT,
+                    "text_color_disabled": TXT_OFF},
+    "CTkScrollbar": {"button_color": BORDER, "button_hover_color": DIM},
+    "CTkSegmentedButton": {"fg_color": CARD2, "selected_color": SEL_BG,
+                           "selected_hover_color": SEL_HOVER, "unselected_color": CARD2,
+                           "unselected_hover_color": HOVER, "text_color": TXT,
+                           "text_color_disabled": TXT_OFF},
+    "CTkTextbox": {"fg_color": CARD2, "border_color": BORDER, "text_color": TXT,
+                   "scrollbar_button_color": BORDER, "scrollbar_button_hover_color": DIM},
+    "CTkScrollableFrame": {"label_fg_color": CARD},
+    "DropdownMenu": {"fg_color": CARD2, "hover_color": HDR, "text_color": TXT},
+}
+
+_lang = "en"
+
+
+def apply_theme() -> None:
+    """Тёмный режим и палитра для всех виджетов. Вызывать до их создания; повтор безвреден."""
+    ctk.set_appearance_mode("dark")
+    ctk.set_default_color_theme("blue")
+    for widget, colors in THEME.items():
+        ctk.ThemeManager.theme[widget].update({k: [c, c] for k, c in colors.items()})
+    set_ui_lang(_lang)
+
+
+def font_family(lang: str) -> str:
+    return FONTS.get(lang, FONT_BASE)
+
+
+def set_ui_lang(lang: str) -> None:
+    """Выбирает шрифт языка для ui_font и для виджетов, которым шрифт не задан явно."""
+    global _lang
+    _lang = lang
+    ctk.ThemeManager.theme["CTkFont"]["family"] = FONTS.get(lang, FONT_WIDGET)
+
+
+def ui_font(size: int, bold: bool = False) -> tuple:
+    """Шрифт текущего языка интерфейса."""
+    family = font_family(_lang)
+    return (family, size, "bold") if bold else (family, size)
 
 
 class WrapList(tk.Text):
-    """List where long text wraps to the next line (instead of being cut off).
-    Same interface as Listbox: insert/delete/itemconfig/selection_set/curselection/see/yview."""
+    """Список, где длинный текст переносится на следующую строку (вместо обрезания).
+    Интерфейс как у Listbox: insert/delete/itemconfig/selection_set/curselection/see/yview."""
 
     def __init__(self, parent):
-        super().__init__(parent, bg=CARD2, fg=TXT, wrap="word", cursor="hand2", borderwidth=0,
-                         highlightthickness=0, font=(FONT, 11), padx=4, pady=4, state="disabled",
+        # height=1: иначе Text просит 24 строки и вытесняет соседние виджеты; место даёт раскладка
+        super().__init__(parent, height=1, bg=CARD2, fg=TXT, wrap="word", cursor="hand2", borderwidth=0,
+                         highlightthickness=0, font=ui_font(11), padx=4, pady=4, state="disabled",
                          insertwidth=0, spacing1=3, spacing3=3, takefocus=0)
         self.items = []   # {"bg","fg","sbg","sfg"}
         self.sel = None
         self._cb = None
         self._act_cb = None
-        self.tag_configure("act", foreground="#ef4444", font=(FONT, 12, "bold"))
+        self.tag_configure("act", foreground=ERR, font=ui_font(12, True))
+        # тег окна первым: _click возвращает "break", и иначе клик до обработчиков окна не дошёл бы
+        top = str(self.winfo_toplevel())
+        self.bindtags((top, *(tag for tag in self.bindtags() if tag != top)))
         self.bind("<Button-1>", self._click)
         self.bind("<B1-Motion>", lambda e: "break")
         self.bind("<Double-Button-1>", lambda e: "break")
@@ -53,7 +141,7 @@ class WrapList(tk.Text):
         pos = f"@{e.x},{e.y}"
         line = int(self.index(pos).split(".")[0]) - 1
         if self._act_cb and "act" in self.tag_names(pos) and 0 <= line < len(self.items):
-            self._act_cb(line)  # click on the cross
+            self._act_cb(line)  # клик по крестику
             return "break"
         if 0 <= line < len(self.items):
             self.selection_set(line)
@@ -70,7 +158,9 @@ class WrapList(tk.Text):
 
     def insert(self, _where, text, action=None):
         i = len(self.items)
-        self.items.append({"bg": CARD2, "fg": TXT, "sbg": ACCENT, "sfg": "white"})
+        # красный крестик на золоте не читается, поэтому такие строки выделяются темнее
+        self.items.append({"bg": CARD2, "fg": TXT, "sbg": HDR if action else ACCENT,
+                           "sfg": TXT if action else ON_ACCENT})
         self.configure(state="normal")
         super().insert("end", text, (self._tag(i),))
         if action:
@@ -114,7 +204,7 @@ class WrapList(tk.Text):
 
 
 def make_list(parent):
-    """Dark list with a scrollbar and wrapping of long text."""
+    """Тёмный список с полосой прокрутки и переносом длинного текста."""
     frame = ctk.CTkFrame(parent, fg_color=CARD2, corner_radius=8)
     lb = WrapList(frame)
     sb = ctk.CTkScrollbar(frame, command=lb.yview)
@@ -126,6 +216,6 @@ def make_list(parent):
 
 def card(parent, title):
     c = ctk.CTkFrame(parent, fg_color=CARD, corner_radius=12)
-    ctk.CTkLabel(c, text=title, font=(FONT, 13, "bold"), text_color=DIM).pack(
+    ctk.CTkLabel(c, text=title, font=ui_font(13, True), text_color=DIM).pack(
         anchor="w", padx=14, pady=(10, 4))
     return c

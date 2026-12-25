@@ -4,6 +4,9 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   pytest:
     runs-on: windows-latest
@@ -12,5 +15,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - run: python -m pip install pytest
-      - run: python -m pytest -q
+      - run: python -m pip install -r requirements-dev.txt
+      - run: python build_db.py
+      # Tests that open the program window depend on screen size and fonts, so they run locally only
+      - run: python -m pytest -q -m "not gui"

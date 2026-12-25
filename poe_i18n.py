@@ -1,211 +1,82 @@
-"""Переводы интерфейса. Названия модов и предметов остаются английскими (как в игре)."""
+"""Переводы интерфейса (locales/*.json). Названия модов и предметов остаются английскими (как в игре)."""
 
-LANGS = ["RU", "EN", "UA"]
+import ctypes
+import json
+import locale
+import re
+import sys
+from contextlib import suppress
+from pathlib import Path
 
-_RU = {
-    "panel_item": "ПРЕДМЕТ", "category": "Категория", "item_type": "Тип предмета",
-    "attr": "Атрибуты базы", "attr_all": "Все", "enchant": "Тип энчанта (кластерный джевел)",
-    "base": "Основа (база)", "ilvl": "Уровень предмета (ilvl)", "influence": "Влияние (максимум 2)",
-    "condition": "Условие остановки",
-    "mode_any": "Нужные моды + любые другие",
-    "mode_only": "Только выбранные (без других модов)",
-    "currency": "Чем роллим (напоминание)", "cur_other": "Другое",
-    "sound": "Звуковой сигнал", "speed": "Скорость проверки", "fast": "Быстро", "safe": "Надёжно",
-    "speed_hint": "Быстро: до ~5 роллов/с. Если предмет читается с ошибками, выберите «Надёжно».",
-    "panel_mod": "МОД", "search_ph": "Поиск мода (англ.)...",
-    "custom_lbl": "Или свой текст мода (используется, только если целей нет):",
-    "custom_ph": "например: increased Attack Speed",
-    "panel_tier": "ТИР", "pick_mod": "Выберите мод слева",
-    "tier_hint": "Кликните тир: сработает на нём и на всех лучших (зелёные). "
-                 "Серые на этом ilvl не выпадают.",
-    "stop_at": "Остановка на: {t}", "implicit_note": "  (режим «только выбранные» для имплиситов не применяется)",
-    "no_mods_tab": "  (нет модов для этой вкладки)",
-    "panel_targets": "ЦЕЛИ", "add_target": "＋ Добавить в цели", "remove_target": "Удалить",
-    "clear_targets": "Очистить",
-    "reset_all": "Сбросить всё",
-    "ch_title": "Выберите способ крафта",
-    "ch_normal": "Обычный спам", "ch_normal_desc": "Кликаете валютой по предмету (Alteration, Chaos и т.д.)",
-    "ch_map": "Крафт карт", "ch_map_desc": "Роллите карту, пока на ней не будет плохих модов и выполнятся минимумы",
-    "back": "← Режим",
-    "map_panel": "КАРТА", "map_mins": "Минимумы (пусто = не важно)", "map_mods": "МОДЫ КАРТ",
-    "map_click_hint": "Клик по моду запрещает его (красный), повторный клик разрешает.",
-    "map_banned_panel": "ЗАПРЕЩЕНО", "map_empty": "Пока ничего не запрещено. Кликните по моду в списке.",
-    "map_custom_lbl": "Или запретить по куску текста (англ.), например: reflect", "map_custom_ph": "текст мода...",
-    "map_add": "Запретить", "map_banned_n": "Запрещено: {n}",
-    "map_uber_pool": "МОДЫ T16.5 / T17", "map_uber_strong": "ОБЫЧНЫЕ ЭФФЕКТЫ (УСИЛЕННЫЕ)",
-    "map_uber_other": "ЕЩЁ UBER-МОДЫ",
-    "map_need_filter": "Запретите хотя бы один мод или задайте минимум!",
-    "map_hint_bottom": "Кликайте валютой по карте сами. F6 - вкл/выкл, F9 - разблокировать после СТОП.",
-    "map_reset_confirm": "Очистить запрещённые моды и минимумы и остановить слежение?",
-    "res_map_ok": "Карта подходит", "res_map_ok_unknown": "Карта подходит, но ПРОВЕРЬТЕ незнакомые строки: {what}",
-    "res_map_banned": "Плохой мод: {what}", "res_map_low": "Мало: {what}", "res_map_normal": "Карта без модов",
-    "res_map_unid": "Карта не опознана", "res_map_not_map": "Это не карта (курсор на карте?)",
-    "reset_confirm": "Сбросить цели, выбранный мод, поиск и свой текст и остановить слежение?\n"
-                     "Настройки предмета (категория, база, ilvl) останутся.",
-    "targets_hint": "Нажмите ✕ у цели, чтобы удалить её.", "logic_any": "Любая из целей", "logic_all": "Все цели сразу",
-    "targets_empty": "Список целей пуст. Выберите мод и тир и нажмите «Добавить в цели».",
-    "start_btn": "Включить слежение  (F6)", "stop_btn": "Выключить слежение  (F6)",
-    "st_off": "Выключено", "st_on": "Слежение включено. Кликайте валютой.",
-    "st_unlocked": "Разблокировано. Кликайте валютой.",
-    "hint_bottom": "Кликайте валютой сами. F6 - вкл/выкл, F9 - разблокировать клики после СТОП.",
-    "open_log": "Открыть лог",
-    "need_target": "Сначала выберите мод (добавьте в цели или введите свой текст)!",
-    "target_none": "Мод не выбран! Выберите мод, добавьте его в цели или введите свой текст.",
-    "target_any": "Слежу за (любой из {n}): {t}", "target_all": "Слежу за (все {n}): {t}",
-    "target_sel": "Слежу за выбранным: {t}", "target_text": "Слежу за текстом: «{t}»",
-    "wait_server": "Жду ответа сервера (предмет ещё не изменился)...",
-    "not_copied": "Предмет не скопирован (курсор на предмете?)",
-    "stop_found": "СТОП!  {msg}  (роллов: {n}).  Клики заблокированы, F9 - разблокировать",
-    "keep_rolling": "#{n}: {msg}. Роллим дальше ({cur})",
-    "no_db": "Нет poe_mods_db.json: выбор из базы недоступен",
-    "res_unreadable": "Не удалось прочитать моды (нет модов или не тот формат)",
-    "res_found": "Нужный мод есть (префиксов/суффиксов: {n})",
-    "res_only_ok": "Есть только выбранные моды",
-    "res_not_found": "Нужного мода нет (префиксов/суффиксов: {n})",
-    "res_near": "Нужного мода нет, но есть ПОХОЖИЙ: формат текста не распознан, "
-                "смотрите лог (префиксов/суффиксов: {n})",
-    "res_foreign": "Нужный мод есть, но есть и посторонние моды ({n}): {what}",
-    "poe_only": "Работать только в окне Path of Exile",
-    "res_missing_all": "Найдены не все цели ({found}/{total})",
+LANG_NAMES: dict[str, str] = {
+    "en": "English",
+    "ru": "Русский",
+    "uk": "Українська",
+    "pt_BR": "Português (BR)",
+    "de": "Deutsch",
+    "fr": "Français",
+    "es": "Español",
+    "th": "ไทย",
+    "ja": "日本語",
+    "ko": "한국어",
+    "zh_CN": "简体中文",
 }
+LANGS: tuple[str, ...] = tuple(LANG_NAMES)
 
-_EN = {
-    "panel_item": "ITEM", "category": "Category", "item_type": "Item type",
-    "attr": "Base attributes", "attr_all": "All", "enchant": "Cluster Jewel enchantment",
-    "base": "Base type", "ilvl": "Item level (ilvl)", "influence": "Influence (max 2)",
-    "condition": "Stop condition",
-    "mode_any": "Target mods + any others",
-    "mode_only": "Only the chosen mods (nothing else)",
-    "currency": "Rolling with (reminder)", "cur_other": "Other",
-    "sound": "Sound alert", "speed": "Check speed", "fast": "Fast", "safe": "Reliable",
-    "speed_hint": "Fast: up to ~5 rolls/s. If the item is read with errors, choose \"Reliable\".",
-    "panel_mod": "MOD", "search_ph": "Search mod...",
-    "custom_lbl": "Or your own mod text (used only when there are no targets):",
-    "custom_ph": "e.g. increased Attack Speed",
-    "panel_tier": "TIER", "pick_mod": "Pick a mod on the left",
-    "tier_hint": "Click a tier: it triggers on it and on all better ones (green). "
-                 "Gray ones cannot roll at this ilvl.",
-    "stop_at": "Stops at: {t}", "implicit_note": "  (\"only chosen\" mode does not apply to implicits)",
-    "no_mods_tab": "  (no mods on this tab)",
-    "panel_targets": "TARGETS", "add_target": "＋ Add to targets", "remove_target": "Remove",
-    "clear_targets": "Clear",
-    "reset_all": "Reset all",
-    "ch_title": "Choose how you craft",
-    "ch_normal": "Normal spam", "ch_normal_desc": "You click currency on the item (Alteration, Chaos, ...)",
-    "ch_map": "Map crafting", "ch_map_desc": "Roll a map until it has no bad mods and meets your minimums",
-    "back": "← Mode",
-    "map_panel": "MAP", "map_mins": "Minimums (empty = ignore)", "map_mods": "MAP MODS",
-    "map_click_hint": "Click a mod to ban it (red), click again to allow it.",
-    "map_banned_panel": "BANNED", "map_empty": "Nothing banned yet. Click a mod in the list.",
-    "map_custom_lbl": "Or ban by a piece of text, e.g. reflect", "map_custom_ph": "mod text...",
-    "map_add": "Ban", "map_banned_n": "Banned: {n}",
-    "map_uber_pool": "T16.5 / T17 MODS", "map_uber_strong": "REGULAR EFFECTS (STRONGER)",
-    "map_uber_other": "MORE UBER MODS",
-    "map_need_filter": "Ban at least one mod or set a minimum!",
-    "map_hint_bottom": "Click currency on the map yourself. F6 - on/off, F9 - unlock after STOP.",
-    "map_reset_confirm": "Clear banned mods and minimums and stop tracking?",
-    "res_map_ok": "The map is good", "res_map_ok_unknown": "The map is good, but CHECK these unknown lines: {what}",
-    "res_map_banned": "Bad mod: {what}", "res_map_low": "Too low: {what}", "res_map_normal": "Map has no mods",
-    "res_map_unid": "Unidentified map", "res_map_not_map": "Not a map (is the cursor on the map?)",
-    "reset_confirm": "Reset targets, the selected mod, search and custom text, and stop tracking?\n"
-                     "Item settings (category, base, ilvl) stay as they are.",
-    "targets_hint": "Click ✕ next to a target to remove it.", "logic_any": "Any target", "logic_all": "All targets",
-    "targets_empty": "The target list is empty. Choose a mod and tier, then press \"Add to targets\".",
-    "start_btn": "Start tracking  (F6)", "stop_btn": "Stop tracking  (F6)",
-    "st_off": "Off", "st_on": "Tracking is on. Click with your currency.",
-    "st_unlocked": "Unlocked. Keep rolling.",
-    "hint_bottom": "Click with currency yourself. F6 - on/off, F9 - unlock clicks after STOP.",
-    "open_log": "Open log",
-    "need_target": "Choose a mod first (add it to targets or type your own text)!",
-    "target_none": "No mod chosen! Pick a mod, add it to targets, or type your own text.",
-    "target_any": "Watching (any of {n}): {t}", "target_all": "Watching (all {n}): {t}",
-    "target_sel": "Watching the selected mod: {t}", "target_text": "Watching text: \"{t}\"",
-    "wait_server": "Waiting for the server (item has not changed yet)...",
-    "not_copied": "Item not copied (is the cursor on the item?)",
-    "stop_found": "STOP!  {msg}  (rolls: {n}).  Clicks are blocked, press F9 to unlock",
-    "keep_rolling": "#{n}: {msg}. Keep rolling ({cur})",
-    "no_db": "poe_mods_db.json is missing: the mod database is unavailable",
-    "res_unreadable": "Could not read mods (no mods or unexpected format)",
-    "res_found": "Target mod found (prefixes/suffixes: {n})",
-    "res_only_ok": "Only the chosen mods are present",
-    "res_not_found": "Target mod not found (prefixes/suffixes: {n})",
-    "res_near": "Not found, but a SIMILAR mod exists: text format not recognised, "
-                "see the log (prefixes/suffixes: {n})",
-    "res_foreign": "Target mod found, but other mods are present ({n}): {what}",
-    "poe_only": "Work only in the Path of Exile window",
-    "res_missing_all": "Not all targets found ({found}/{total})",
-}
-
-_UA = {
-    "panel_item": "ПРЕДМЕТ", "category": "Категорія", "item_type": "Тип предмета",
-    "attr": "Атрибути бази", "attr_all": "Усі", "enchant": "Тип енчанту (кластерний джевел)",
-    "base": "Основа (база)", "ilvl": "Рівень предмета (ilvl)", "influence": "Вплив (максимум 2)",
-    "condition": "Умова зупинки",
-    "mode_any": "Потрібні моди + будь-які інші",
-    "mode_only": "Лише обрані (без інших модів)",
-    "currency": "Чим роллимо (нагадування)", "cur_other": "Інше",
-    "sound": "Звуковий сигнал", "speed": "Швидкість перевірки", "fast": "Швидко", "safe": "Надійно",
-    "speed_hint": "Швидко: до ~5 роллів/с. Якщо предмет читається з помилками, оберіть «Надійно».",
-    "panel_mod": "МОД", "search_ph": "Пошук моду (англ.)...",
-    "custom_lbl": "Або власний текст моду (використовується, лише якщо цілей немає):",
-    "custom_ph": "наприклад: increased Attack Speed",
-    "panel_tier": "ТІР", "pick_mod": "Оберіть мод ліворуч",
-    "tier_hint": "Клікніть тір: спрацює на ньому та на всіх кращих (зелені). "
-                 "Сірі на цьому ilvl не випадають.",
-    "stop_at": "Зупинка на: {t}", "implicit_note": "  (режим «лише обрані» для імпліситів не застосовується)",
-    "no_mods_tab": "  (немає модів для цієї вкладки)",
-    "panel_targets": "ЦІЛІ", "add_target": "＋ Додати до цілей", "remove_target": "Видалити",
-    "clear_targets": "Очистити",
-    "reset_all": "Скинути все",
-    "ch_title": "Оберіть спосіб крафту",
-    "ch_normal": "Звичайний спам", "ch_normal_desc": "Клікаєте валютою по предмету (Alteration, Chaos тощо)",
-    "ch_map": "Крафт карт", "ch_map_desc": "Роліть карту, доки на ній не буде поганих модів і виконаються мінімуми",
-    "back": "← Режим",
-    "map_panel": "КАРТА", "map_mins": "Мінімуми (порожньо = неважливо)", "map_mods": "МОДИ КАРТ",
-    "map_click_hint": "Клік по моду забороняє його (червоний), повторний клік дозволяє.",
-    "map_banned_panel": "ЗАБОРОНЕНО", "map_empty": "Поки нічого не заборонено. Клікніть по моду у списку.",
-    "map_custom_lbl": "Або заборонити за шматком тексту (англ.), напр.: reflect", "map_custom_ph": "текст моду...",
-    "map_add": "Заборонити", "map_banned_n": "Заборонено: {n}",
-    "map_uber_pool": "МОДИ T16.5 / T17", "map_uber_strong": "ЗВИЧАЙНІ ЕФЕКТИ (ПОСИЛЕНІ)",
-    "map_uber_other": "ЩЕ UBER-МОДИ",
-    "map_need_filter": "Забороніть хоча б один мод або задайте мінімум!",
-    "map_hint_bottom": "Клікайте валютою по карті самі. F6 - увімк/вимк, F9 - розблокувати після СТОП.",
-    "map_reset_confirm": "Очистити заборонені моди й мінімуми та зупинити стеження?",
-    "res_map_ok": "Карта підходить", "res_map_ok_unknown": "Карта підходить, але ПЕРЕВІРТЕ незнайомі рядки: {what}",
-    "res_map_banned": "Поганий мод: {what}", "res_map_low": "Замало: {what}", "res_map_normal": "Карта без модів",
-    "res_map_unid": "Карта не впізнана", "res_map_not_map": "Це не карта (курсор на карті?)",
-    "reset_confirm": "Скинути цілі, обраний мод, пошук і власний текст та зупинити стеження?\n"
-                     "Налаштування предмета (категорія, база, ilvl) залишаться.",
-    "targets_hint": "Натисніть ✕ біля цілі, щоб видалити її.", "logic_any": "Будь-яка з цілей", "logic_all": "Усі цілі разом",
-    "targets_empty": "Список цілей порожній. Оберіть мод і тір та натисніть «Додати до цілей».",
-    "start_btn": "Увімкнути стеження  (F6)", "stop_btn": "Вимкнути стеження  (F6)",
-    "st_off": "Вимкнено", "st_on": "Стеження увімкнено. Клікайте валютою.",
-    "st_unlocked": "Розблоковано. Клікайте валютою.",
-    "hint_bottom": "Клікайте валютою самі. F6 - увімк/вимк, F9 - розблокувати кліки після СТОП.",
-    "open_log": "Відкрити лог",
-    "need_target": "Спершу оберіть мод (додайте до цілей або введіть власний текст)!",
-    "target_none": "Мод не обрано! Оберіть мод, додайте до цілей або введіть власний текст.",
-    "target_any": "Стежу за (будь-який з {n}): {t}", "target_all": "Стежу за (усі {n}): {t}",
-    "target_sel": "Стежу за обраним: {t}", "target_text": "Стежу за текстом: «{t}»",
-    "wait_server": "Чекаю відповіді сервера (предмет ще не змінився)...",
-    "not_copied": "Предмет не скопійовано (курсор на предметі?)",
-    "stop_found": "СТОП!  {msg}  (роллів: {n}).  Кліки заблоковано, F9 - розблокувати",
-    "keep_rolling": "#{n}: {msg}. Роллимо далі ({cur})",
-    "no_db": "Немає poe_mods_db.json: вибір із бази недоступний",
-    "res_unreadable": "Не вдалося прочитати моди (немає модів або інший формат)",
-    "res_found": "Потрібний мод є (префіксів/суфіксів: {n})",
-    "res_only_ok": "Є лише обрані моди",
-    "res_not_found": "Потрібного моду немає (префіксів/суфіксів: {n})",
-    "res_near": "Потрібного моду немає, але є ПОДІБНИЙ: формат тексту не розпізнано, "
-                "дивіться лог (префіксів/суфіксів: {n})",
-    "res_foreign": "Потрібний мод є, але є й сторонні моди ({n}): {what}",
-    "poe_only": "Працювати лише у вікні Path of Exile",
-    "res_missing_all": "Знайдено не всі цілі ({found}/{total})",
-}
-
-TR = {"RU": _RU, "EN": _EN, "UA": _UA}
+# коды из settings.json старых версий
+_OLD_CODES = {"RU": "ru", "EN": "en", "UA": "uk"}
+_BY_PREFIX = {code.split("_")[0]: code for code in LANGS}
 
 
-def tr(lang, key, **kw):
-    text = TR.get(lang, _RU).get(key) or _RU.get(key) or key
-    return text.format(**kw) if kw else text
+def _load(lang: str) -> dict[str, str]:
+    """Битый или отсутствующий файл не роняет запуск: тексты будут английскими."""
+    base = Path(getattr(sys, "_MEIPASS", None) or Path(__file__).resolve().parent)
+    try:
+        data = json.loads((base / "locales" / f"{lang}.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {k: v for k, v in data.items() if isinstance(v, str)}
+
+
+TR: dict[str, dict[str, str]] = {code: _load(code) for code in LANGS}
+
+
+def tr(lang: str, key: str, /, **kw) -> str:
+    """Не бросает исключений: вызывается и из рабочего потока. "/" нужен из-за плейсхолдера {key}."""
+    english = TR["en"].get(key) or key
+    table = TR.get(lang, {}) if isinstance(lang, str) else {}
+    text = table.get(key) or english
+    if not kw:
+        return text
+    for template in (text, english):
+        with suppress(Exception):  # ошибка в переводе не должна останавливать проверку
+            return template.format(**kw)
+    return english
+
+
+def normalize_lang(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    if value in LANGS:
+        return value
+    return _OLD_CODES.get(value)
+
+
+def match_locale(tag: str | None) -> str | None:
+    if not isinstance(tag, str):
+        return None
+    return _BY_PREFIX.get(re.split(r"[-_]", tag.strip().lower())[0])
+
+
+def detect_os_lang() -> str:
+    try:
+        lang_id = ctypes.windll.kernel32.GetUserDefaultUILanguage()
+        return match_locale(locale.windows_locale.get(lang_id)) or "en"
+    except Exception:  # noqa: BLE001 - без языка системы просто берём English
+        return "en"
+
+
+def initial_lang(saved: object) -> str:
+    return normalize_lang(saved) or detect_os_lang()

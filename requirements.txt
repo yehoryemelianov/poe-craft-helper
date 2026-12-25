@@ -1,4 +1,5 @@
-customtkinter>=5.2
+customtkinter>=6.0.0,<7
 keyboard>=0.13.5
-pynput>=1.7
-pyperclip>=1.8
+pynput>=1.8.2
+pyperclip>=1.11.0
+Pillow>=13.0.0

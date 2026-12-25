@@ -1,27 +1,27 @@
-"""Map crafting: the list of map mod effects and the check of a copied map.
+"""Крафт карт: список эффектов модов карт и проверка скопированной карты.
 
-A map passes if it has NO banned mods and meets every minimum (quantity, rarity,
-pack size, etc.)."""
+Карта подходит, если на ней НЕТ запрещённых модов и выполнены все минимумы (количество, редкость,
+размер пака и т.д.)."""
 import re
 
 from poe_core import NUM, ROLL_RANGE, _loose, _norm_line, parse_mods
 
-# setting key -> name of the property line in the map text
+# ключ настройки -> название строки свойства в тексте карты
 PROPS = [("quantity", "Item Quantity"), ("rarity", "Item Rarity"), ("packsize", "Monster Pack Size"),
-         ("maps", "More Maps"), ("currency", "More Currency"), ("scarabs", "More Scarabs")]
+         ("maps", "More Maps"), ("currency", "More Currency")]
 PROP_RE = re.compile(r"^(" + "|".join(name for _, name in PROPS) + r")\s*:\s*\+?(\d+)%", re.M)
-# bonus lines of a mod (quantity/rarity/pack): not an effect, no reason to ban them
+# строки-бонусы мода (количество/редкость/пак): это не эффект, запрещать их незачем
 BONUS = re.compile(r"increased (rarity of items found|quantity of items found|pack size|atlas drops)"
                    r"|found items have|more (maps|scarabs|currency|threads) found", re.I)
 
 
 def line_key(line):
-    """Effect key: ignores numbers, game notes and singular/plural differences."""
+    """Ключ эффекта: без чисел, пометок игры и различий единственного/множественного числа."""
     return _loose(_norm_line(ROLL_RANGE.sub("", line)))
 
 
 def vocabulary(db):
-    """[{key, label, normal, t165, t17, bonus}] - unique map mod effects."""
+    """[{key, label, normal, t165, t17, bonus}] - уникальные эффекты модов карт."""
     out = {}
     for m in db.get("map_mods", []):
         key = line_key(m["text"])
@@ -38,15 +38,14 @@ def parse_props(text):
 
 
 def props_summary(props):
-    short = {"quantity": "Q", "rarity": "R", "packsize": "P", "maps": "Maps", "currency": "Cur",
-             "scarabs": "Scar"}
+    short = {"quantity": "Q", "rarity": "R", "packsize": "P", "maps": "Maps", "currency": "Cur"}
     return " · ".join(f"{short[k]} {props[k]}%" for k, _ in PROPS if k in props)
 
 
 def check_map(text, banned, custom, mins, known, trace=None):
-    """(ok, code, data). ok: True - stop, False - keep rolling, None - not a map /
-    could not read. banned - keys of banned effects, custom - banned text fragments,
-    mins - {property: minimum}, known - keys of all known effects."""
+    """(ok, код, данные). ok: True - остановиться, False - роллим дальше, None - это не карта /
+    не удалось прочитать. banned - ключи запрещённых эффектов, custom - запрещённые куски текста,
+    mins - {свойство: минимум}, known - ключи всех известных эффектов."""
     t = trace.append if trace is not None else (lambda _s: None)
     if not re.search(r"^Item Class:\s*Maps?\b", text, re.M):
         return None, "map_not_map", {}
@@ -60,7 +59,7 @@ def check_map(text, banned, custom, mins, known, trace=None):
         return None, "unreadable", {}
     props = parse_props(text)
     summary = props_summary(props)
-    t(f"  map properties: {props}")
+    t(f"  свойства карты: {props}")
     custom = [c.lower() for c in custom if c.strip()]
     bad, unknown = [], []
     for m in mods:
@@ -71,14 +70,14 @@ def check_map(text, banned, custom, mins, known, trace=None):
                 bad.append(ROLL_RANGE.sub("", line))
             if m[0] != "implicit" and key not in known and not BONUS.search(line):
                 unknown.append(line)
-            t(f"  {m[0]} «{m[2]}»: {line} -> {'BANNED' if hit else 'ok'}"
-              f"{'' if key in known else '  (not in the map mod list)'}")
+            t(f"  {m[0]} «{m[2]}»: {line} -> {'ЗАПРЕЩЁН' if hit else 'ок'}"
+              f"{'' if key in known else '  (нет в списке модов карт)'}")
     if bad:
         return False, "map_banned", {"what": "; ".join(bad)[:110], "props": summary}
     low = [f"{name} {props.get(k, 0)}% < {mins[k]}%" for k, name in PROPS
            if mins.get(k) and props.get(k, 0) < mins[k]]
     if low:
         return False, "map_low", {"what": "; ".join(low), "props": summary}
-    if unknown:  # do not stay silent: the user must check an unknown line by eye
+    if unknown:  # не молчим: незнакомую строку пользователь должен проверить глазами
         return True, "map_ok_unknown", {"what": "; ".join(unknown)[:110], "props": summary}
     return True, "map_ok", {"props": summary}

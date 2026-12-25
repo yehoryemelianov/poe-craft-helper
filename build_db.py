@@ -1,8 +1,8 @@
 """
-Builds poe_mods_db.json from game data (RePoE, the same source Craft of Exile uses).
+Собирает poe_mods_db.json из игровых данных (RePoE, тот же источник, что у Craft of Exile).
 
-  python build_db.py            - downloads fresh mods.json and base_items.json and builds the database
-  python build_db.py <folder>   - uses files already downloaded to that folder
+  python build_db.py            - скачает свежие mods.json и base_items.json и соберёт базу
+  python build_db.py <папка>    - возьмёт уже скачанные файлы из папки
 """
 import json
 import os
@@ -13,7 +13,7 @@ import urllib.request
 BASE_URL = "https://repoe-fork.github.io/"
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "poe_mods_db.json")
 
-# category -> item classes (as in Craft of Exile)
+# категория -> классы предметов (как в Craft of Exile)
 CATEGORIES = [
     ["Body Armours", ["Body Armour"]],
     ["Boots", ["Boots"]],
@@ -32,13 +32,13 @@ CLASS_RENAME = {"AbyssJewel": "Abyss Jewel", "LifeFlask": "Life Flask", "ManaFla
                 "HybridFlask": "Hybrid Flask", "UtilityFlask": "Utility Flask"}
 WANTED = {c for _, cl in CATEGORIES for c in cl}
 MOD_DOMAINS = {"item", "jewel", "abyss_jewel", "flask", "affliction_jewel"}
-# generation type in the game data -> our type
+# тип генерации в данных игры -> наш тип
 GEN_TYPES = {"prefix": "prefix", "suffix": "suffix", "searing_exarch_implicit": "exarch",
              "eater_of_worlds_implicit": "eater", "corrupted": "implicit"}
 
-EXCLUDE_IDS = ("Royale",)  # Battle Royale mods etc. that are not in the normal game
+EXCLUDE_IDS = ("Royale",)  # моды Battle Royale и т.п., которых нет в обычной игре
 
-# Influence tag prefix per class: 2H weapons have their own ('2h_sword_elder'), 1H use 'sword_elder'
+# Префикс тега влияния для каждого класса: у 2H-оружия свой ('2h_sword_elder'), у 1H - 'sword_elder'
 INF_PREFIX = {
     "One Hand Sword": "sword", "Thrusting One Hand Sword": "sword", "Two Hand Sword": "2h_sword",
     "One Hand Axe": "axe", "Two Hand Axe": "2h_axe", "One Hand Mace": "mace", "Two Hand Mace": "2h_mace",
@@ -47,7 +47,7 @@ INF_PREFIX = {
     "Quiver": "quiver", "Body Armour": "body_armour", "Helmet": "helmet", "Gloves": "gloves",
     "Boots": "boots", "Belt": "belt", "Ring": "ring", "Amulet": "amulet",
 }
-# (tag suffix in the game data, name in the client)
+# (суффикс тега в данных игры, название в клиенте)
 INFLUENCES = [["shaper", "Shaper"], ["elder", "Elder"], ["crusader", "Crusader"],
               ["basilisk", "Hunter"], ["eyrie", "Redeemer"], ["adjudicator", "Warlord"]]
 
@@ -64,7 +64,7 @@ def load(raw_dir, name):
 def clean(text: str) -> str:
     text = re.sub(r"\[[^\]|]*\|([^\]]*)\]", r"\1", text)  # [Support...|Name] -> Name
     text = re.sub(r"\[([^\]]*)\]", r"\1", text)
-    # in the game, supports have no trailing "Support": "...Level 20 Fortify"
+    # в игре у поддержек нет слова Support на конце: "...Level 20 Fortify"
     text = re.sub(r"(Supported by Level \(?\d+(?:-\d+)?\)? .+?) Support$", r"\1", text, flags=re.M)
     return text.replace("\r", "").strip()
 
@@ -76,8 +76,8 @@ ATTR_REQ = {(1, 0, 0): "str", (0, 1, 0): "dex", (0, 0, 1): "int",
 
 
 def attr_of(b):
-    """Attribute type of the base: str, str_int, str_dex, dex, dex_int, int (or None if not applicable).
-    Armour takes it from tags; weapons and jewellery from attribute requirements."""
+    """Тип атрибутов базы: str, str_int, str_dex, dex, dex_int, int (или None, если не применимо).
+    У брони берём из тегов, у оружия и бижутерии - из требований к атрибутам."""
     for t in b["tags"]:
         if t in ATTR_TAGS:
             return ATTR_TAGS[t]
@@ -108,13 +108,13 @@ def main():
             continue
         if typ in ("prefix", "suffix") and (not m["name"] or m.get("is_essence_only")):
             continue
-        if any(bad in mid for bad in EXCLUDE_IDS):  # leftovers of disabled events
+        if any(bad in mid for bad in EXCLUDE_IDS):  # остатки отключённых событий
             continue
         w = [[x["tag"], x["weight"]] for x in m["spawn_weights"]]
         if not any(x[1] > 0 for x in w):
             continue
         text = clean(m["text"])
-        # Eldritch "presence" implicits: in the game and in Craft of Exile these are separate conditional mods
+        # Eldritch-имплисты "присутствия": в игре и в Craft of Exile это отдельные моды с условием
         if typ in ("exarch", "eater"):
             if "UniquePresence" in mid:
                 text = "While a Unique Enemy is in your Presence, " + text
@@ -137,8 +137,8 @@ def main():
     for lst in classes.values():
         lst.sort(key=lambda x: (-x["ilvl"], x["name"]))
 
-    # cluster jewels: each size has its own enchant types; the type sets the tag the game
-    # uses to pick the mod pool (Attack Damage, Bow Damage, Life, ...)
+    # кластерные джевелы: у каждого размера свои типы энчанта; тип задаёт тег, по которому
+    # игра выбирает набор модов (Attack Damage, Bow Damage, Life, ...)
     used = {t for m in out_mods for t, w in m["w"] if w > 0 and t.startswith("affliction_")}
     cluster = {}
     for c in clusters.values():
@@ -146,13 +146,13 @@ def main():
             ({"name": p["name"], "tag": p["tag"]} for p in c["passive_skills"] if p["tag"] in used),
             key=lambda e: e["name"])
 
-    # game reminder lines under mods, e.g. "(Attributes are Strength, Dexterity, and
-    # Intelligence)": not part of the mod, they must be skipped when parsing an item
+    # поясняющие строки игры под модами, например "(Attributes are Strength, Dexterity, and
+    # Intelligence)": это не часть мода, при разборе предмета их надо пропускать
     reminders = sorted({ln.strip() for e in translations for v in e.get("English", [])
                         for ln in [(v.get("reminder_text") or "").split(chr(10))[0].strip()]
                         if ln.startswith("(")})
 
-    # map mod lines: normal - T1-16 maps (and shared), t17 - T17
+    # строки модов карт: normal - карты T1-16 (и общие), t17 - Т17
     map_mods, seen = [], set()
     for mid, m in mods.items():
         if m["domain"] != "area" or m["generation_type"] not in ("prefix", "suffix") or not m.get("text"):
@@ -163,9 +163,9 @@ def main():
             groups.append("normal")
         if "uber_tier_map" in tags:
             groups.append("t17")
-        if any(t.startswith("has_uber_map") for t in tags):  # special T16.5 mods (weakened T17)
+        if any(t.startswith("has_uber_map") for t in tags):  # особые моды T16.5 (ослабленные Т17)
             groups.append("t165")
-        # uber mods with no spawn weight in the data: shown anyway so they can be banned
+        # uber-моды без веса выпадения в данных: всё равно показываем, чтобы их можно было запретить
         if mid.startswith("MapUber") and not tags and "[DNT]" not in m["text"]:
             groups.append("uberx")
         for g in groups:
